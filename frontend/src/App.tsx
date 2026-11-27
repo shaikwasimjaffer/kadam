@@ -445,7 +445,7 @@ export const App: React.FC = () => {
 
       {/* 4. Footer */}
       <footer className="kadam-footer">
-        <span>Kadam Foundation · Day 1 Milestone</span>
+        <span>Kadam · Voice-First Civic Assistance</span>
         <span>
           Powered by <strong className="sarvam-badge">Sarvam AI (Saaras v4)</strong>
         </span>
