@@ -1,31 +1,58 @@
-# Dependencies
+# ======================================
+# Node.js dependencies
+# ======================================
 node_modules/
-dist/
-dist-ssr/
-*.local
+**/node_modules/
 
-# Environment variables & secrets (CRITICAL: Never commit API keys)
+# ======================================
+# Build output and caches
+# ======================================
+dist/
+**/dist/
+dist-ssr/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# ======================================
+# Environment variables and secrets
+# ======================================
 .env
 .env.*
 !.env.example
+*.local
 
+# ======================================
 # Logs
+# ======================================
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# Editor & OS files
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-
-# Audio uploads / temp files
+# ======================================
+# Audio recordings and uploaded files
+# ======================================
+recordings/
 uploads/
 temp/
-*.wav
-*.mp3
 *.m4a
+*.mp3
+*.wav
 *.webm
+*.ogg
+
+# ======================================
+# Operating system files
+# ======================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ======================================
+# Editor settings
+# ======================================
+.vscode/
+.idea/
