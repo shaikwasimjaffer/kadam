@@ -1,0 +1,65 @@
+[
+  {
+    "id": "pan",
+    "name": "PAN Services",
+    "jurisdiction": "central",
+    "supportedIssues": [
+      "application_rejection",
+      "application_returned",
+      "document_problem",
+      "procedure"
+    ],
+    "status": "active"
+  },
+  {
+    "id": "passport",
+    "name": "Passport Services",
+    "jurisdiction": "central",
+    "supportedIssues": [
+      "application_rejection",
+      "application_returned",
+      "document_problem",
+      "pending",
+      "procedure"
+    ],
+    "status": "active"
+  },
+  {
+    "id": "nsp",
+    "name": "National Scholarship Portal",
+    "jurisdiction": "central",
+    "supportedIssues": [
+      "application_returned",
+      "document_problem",
+      "eligibility",
+      "procedure"
+    ],
+    "status": "active"
+  },
+  {
+    "id": "income_certificate",
+    "name": "Income Certificate",
+    "jurisdiction": "state",
+    "supportedIssues": [
+      "application_rejection",
+      "application_returned",
+      "document_problem",
+      "pending",
+      "procedure"
+    ],
+    "status": "planned"
+  },
+  {
+    "id": "caste_certificate",
+    "name": "Caste Certificate",
+    "jurisdiction": "state",
+    "supportedIssues": [
+      "application_rejection",
+      "application_returned",
+      "document_problem",
+      "pending",
+      "procedure"
+    ],
+    "status": "planned"
+  }
+]
