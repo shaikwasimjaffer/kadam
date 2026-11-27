@@ -75,7 +75,7 @@ Kadam-/
 |
 |-- frontend/
 |   |-- src/
-|   |   |-- components/        # LanguageSelector, VoiceRecorder, TranscriptPreview,
+|   |   |-- components/        # LanguageSelector, ServiceSelector, VoiceRecorder, TranscriptPreview,
 |   |   |                      # ChatMessage, FollowUpQuestion, GuidanceCard, SourceCard, AudioPlayer
 |   |   |-- services/api.ts    # Typed relative /api client
 |   |   |-- App.tsx
@@ -91,10 +91,16 @@ Kadam-/
 |
 |-- backend/
 |   |-- assistant/             # sessionStore, intake, responseGenerator, conversationFlow
-|   |-- knowledge/             # service-catalog.json, sources.json
+|   |-- knowledge/
+|   |   |-- nsp/               # application-status, defective-application, rejection-and-grievance
+|   |   |-- pan/               # application-status, application-errors, correction-process
+|   |   |-- passport/          # application-status, police-verification, appointment-and-grievance
+|   |   |-- service-catalog.json
 |   |-- routes/                # health.js, voice.js, assistant.js
 |   |-- services/              # sarvamChat.js, sarvamSpeech.js, knowledgeRetrieval.js
-|   |-- tests/evaluate25.mjs   # 25-case automated evaluation suite
+|   |-- tests/
+|   |   |-- unit.test.mjs      # Offline unit tests (npm test)
+|   |   |-- evaluate25.mjs     # 25-case live evaluation suite
 |   |-- server.js
 |   |-- Dockerfile
 |   |-- .dockerignore
@@ -181,6 +187,7 @@ docker compose up --build -d
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/health` | Backend availability and `sarvamConfigured` flag |
+| `GET` | `/api/assist/services` | Lists active verified services from catalog |
 | `POST` | `/api/voice/transcribe` | Transcribes audio (`multipart/form-data`, max 15 MB) via `saaras:v4` |
 | `POST` | `/api/voice/speak` | Synthesizes MP3 audio (max 2,500 chars) via `bulbul:v4-flash` |
 | `POST` | `/api/assist/sessions` | Starts an in-memory conversation session |
