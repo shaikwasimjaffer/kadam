@@ -22,11 +22,11 @@ body {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 24px 16px;
+  padding: 20px 14px;
   background: radial-gradient(circle at top, #f1f5f9 0%, #e2e8f0 100%);
 }
 
 #root {
   width: 100%;
-  max-width: 720px;
+  max-width: 860px;
 }

@@ -1,453 +1,402 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import './App.css';
+import {
+  createAssistSession,
+  fetchHealth,
+  sendAssistTurn,
+  type SessionFacts,
+  type SttLanguageMode,
+  type SupportedLanguage,
+  type TranscribeResponse,
+} from './services/api';
+import { LanguageSelector } from './components/LanguageSelector';
+import { VoiceRecorder } from './components/VoiceRecorder';
+import { TranscriptPreview } from './components/TranscriptPreview';
+import { ChatMessage, type ConversationItem } from './components/ChatMessage';
 
-interface TranscriptionResult {
-  transcript: string;
-  language_code: string;
-  language_name: string;
-  confidence: number;
+const PROBLEM_STARTERS = [
+  {
+    title: 'Application returned',
+    desc: 'Understand what needs correction',
+    prompt: 'My application was returned for correction, and I do not understand why.',
+  },
+  {
+    title: 'Application rejected',
+    desc: 'Understand the rejection reason',
+    prompt: 'My government service application was rejected.',
+  },
+  {
+    title: 'Document issue',
+    desc: 'Understand mismatched or missing documents',
+    prompt: 'There is a document mismatch problem with my application.',
+  },
+  {
+    title: 'Application pending',
+    desc: 'Understand possible next steps',
+    prompt: 'My application has been pending for a long time. What can I check?',
+  },
+];
+
+interface PendingTranscript {
+  text: string;
+  languageName: string;
+  languageCode: string;
+  probability: number;
 }
 
 export const App: React.FC = () => {
-  // State machine: 'idle' | 'recording' | 'recorded' | 'transcribing' | 'completed' | 'error'
-  const [status, setStatus] = useState<
-    'idle' | 'recording' | 'recorded' | 'transcribing' | 'completed' | 'error'
-  >('idle');
-
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
   const [sarvamConfigured, setSarvamConfigured] = useState<boolean>(true);
+
+  const [language, setLanguage] = useState<SupportedLanguage>('en-IN');
+  const [sttMode, setSttMode] = useState<SttLanguageMode>('auto');
+
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [caseState, setCaseState] = useState<string>('START');
+  const [facts, setFacts] = useState<SessionFacts | null>(null);
+  const [messages, setMessages] = useState<ConversationItem[]>([]);
+
+  const [textInput, setTextInput] = useState<string>('');
+  const [pendingTranscript, setPendingTranscript] = useState<PendingTranscript | null>(null);
+
+  const [isSending, setIsSending] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [preferredLanguage, setPreferredLanguage] = useState<string>('auto');
 
-  // Audio recording state
-  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
-
-  // Result state
-  const [result, setResult] = useState<TranscriptionResult | null>(null);
-  const [copied, setCopied] = useState<boolean>(false);
-
-  // Refs
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<number | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-
-  const MAX_RECORDING_SECONDS = 25; // Safe margin below Sarvam 30s synchronous API limit
-
-  // 1. Health check: verify connection to backend on mount
+  // Health polling
   useEffect(() => {
-    const checkHealth = async () => {
+    const check = async () => {
       try {
-        const response = await fetch('/api/health');
-        if (response.ok) {
-          const data = await response.json();
-          setBackendOnline(true);
-          setSarvamConfigured(Boolean(data.sarvamConfigured));
-        } else {
-          setBackendOnline(false);
-        }
+        const data = await fetchHealth();
+        setBackendOnline(true);
+        setSarvamConfigured(Boolean(data.sarvamConfigured));
       } catch {
         setBackendOnline(false);
       }
     };
 
-    checkHealth();
-    const interval = setInterval(checkHealth, 10000);
+    check();
+    const interval = setInterval(check, 12000);
     return () => clearInterval(interval);
   }, []);
 
-  // Clean up audio URL and recording timer on unmount
+  const startFreshSession = useCallback(
+    async (targetLang: SupportedLanguage = language) => {
+      setErrorMessage(null);
+      setPendingTranscript(null);
+      setMessages([]);
+      setFacts(null);
+      setCaseState('START');
+      setTextInput('');
+
+      try {
+        const session = await createAssistSession(targetLang);
+        setSessionId(session.sessionId);
+        setCaseState(session.state);
+      } catch {
+        setSessionId(null);
+      }
+    },
+    [language]
+  );
+
+  // Initialize first session on mount
   useEffect(() => {
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (audioUrl) URL.revokeObjectURL(audioUrl);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-      }
+    startFreshSession('en-IN');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleLanguageChange = (nextLang: SupportedLanguage) => {
+    setLanguage(nextLang);
+  };
+
+  const handleTranscribed = (res: TranscribeResponse) => {
+    setErrorMessage(null);
+
+    // Preserve language continuity when Telugu is detected under auto mode
+    if (sttMode === 'auto' && res.language_code === 'te-IN') {
+      setLanguage('te-IN');
+    } else if (sttMode === 'auto' && res.language_code === 'en-IN') {
+      setLanguage('en-IN');
+    }
+
+    setPendingTranscript({
+      text: res.transcript,
+      languageName: res.language_name || res.language_code,
+      languageCode: res.language_code,
+      probability: res.confidence,
+    });
+  };
+
+  const submitMessageToKadam = async (rawMessage: string) => {
+    const cleanMessage = rawMessage.trim();
+    if (!cleanMessage || isSending) return;
+
+    setErrorMessage(null);
+    setIsSending(true);
+
+    const userItem: ConversationItem = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      text: cleanMessage,
+      language,
     };
-  }, [audioUrl]);
 
-  // Start audio recording with MediaRecorder
-  const startRecording = async () => {
-    setErrorMessage(null);
-    setAudioBlob(null);
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
-      setAudioUrl(null);
-    }
-    audioChunksRef.current = [];
-    setRecordingSeconds(0);
+    setMessages((prev) => [...prev, userItem]);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          channelCount: 1,
-        },
-      });
-      streamRef.current = stream;
+      let activeSessionId = sessionId;
+      if (!activeSessionId) {
+        const created = await createAssistSession(language);
+        activeSessionId = created.sessionId;
+        setSessionId(activeSessionId);
+      }
 
-      // Detect supported mimeType
-      const mimeTypes = [
-        'audio/webm;codecs=opus',
-        'audio/webm',
-        'audio/mp4',
-        'audio/ogg;codecs=opus',
-      ];
-      const selectedMimeType = mimeTypes.find((type) =>
-        MediaRecorder.isTypeSupported(type)
-      );
+      const response = await sendAssistTurn(activeSessionId, cleanMessage, language);
 
-      const mediaRecorder = new MediaRecorder(
-        stream,
-        selectedMimeType ? { mimeType: selectedMimeType } : undefined
-      );
+      setCaseState(response.state);
+      setFacts(response.facts);
 
-      mediaRecorderRef.current = mediaRecorder;
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
+      const assistantItem: ConversationItem = {
+        id: `assistant-${Date.now()}`,
+        role: 'assistant',
+        text: response.reply,
+        language: response.language,
+        state: response.state,
+        guidance: response.guidance,
+        sources: response.sources,
       };
 
-      mediaRecorder.onstop = () => {
-        const recordedBlob = new Blob(audioChunksRef.current, {
-          type: mediaRecorder.mimeType || 'audio/webm',
-        });
-        setAudioBlob(recordedBlob);
-        const url = URL.createObjectURL(recordedBlob);
-        setAudioUrl(url);
-        setStatus('recorded');
-
-        // Stop microphone stream tracks to release device
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach((track) => track.stop());
-          streamRef.current = null;
-        }
-      };
-
-      mediaRecorder.start(250); // Collect data slices every 250ms
-      setStatus('recording');
-
-      // Start duration timer
-      let seconds = 0;
-      timerRef.current = window.setInterval(() => {
-        seconds += 1;
-        setRecordingSeconds(seconds);
-        if (seconds >= MAX_RECORDING_SECONDS) {
-          stopRecording();
-        }
-      }, 1000);
+      setMessages((prev) => [...prev, assistantItem]);
     } catch (err: unknown) {
       const error = err as Error;
-      console.error('Microphone error:', error);
-      setStatus('error');
-      if (
-        error.name === 'NotAllowedError' ||
-        error.name === 'PermissionDeniedError'
-      ) {
-        setErrorMessage(
-          'Microphone permission denied. Please allow microphone access in your browser to record.'
-        );
-      } else if (
-        error.name === 'NotFoundError' ||
-        error.name === 'DevicesNotFoundError'
-      ) {
-        setErrorMessage(
-          'No microphone detected. Please connect a microphone and try again.'
-        );
-      } else {
-        setErrorMessage(`Failed to start recording: ${error.message}`);
-      }
+      setErrorMessage(error.message || 'Unable to get a response from Kadam.');
+    } finally {
+      setIsSending(false);
     }
   };
 
-  // Stop audio recording
-  const stopRecording = () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state !== 'inactive'
-    ) {
-      mediaRecorderRef.current.stop();
-    }
+  const handleConfirmTranscript = async () => {
+    if (!pendingTranscript) return;
+    const confirmedText = pendingTranscript.text.trim();
+    if (!confirmedText) return;
+    setPendingTranscript(null);
+    await submitMessageToKadam(confirmedText);
   };
 
-  // Reset to record again
-  const resetRecording = () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state !== 'inactive'
-    ) {
-      mediaRecorderRef.current.stop();
-    }
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
-      setAudioUrl(null);
-    }
-    setAudioBlob(null);
-    setRecordingSeconds(0);
-    setStatus('idle');
-    setErrorMessage(null);
-  };
-
-  // Transcribe recorded audio with Sarvam Saaras v4 backend
-  const transcribeAudio = async () => {
-    if (!audioBlob) {
-      setErrorMessage('No audio recorded to transcribe.');
-      return;
-    }
-
-    setStatus('transcribing');
-    setErrorMessage(null);
-
-    try {
-      const formData = new FormData();
-      const extension = audioBlob.type.includes('mp4') ? 'm4a' : 'webm';
-      formData.append('audio', audioBlob, `kadam_citizen_voice.${extension}`);
-
-      if (preferredLanguage && preferredLanguage !== 'auto') {
-        formData.append('language_code', preferredLanguage);
-      }
-
-      const response = await fetch('/api/voice/transcribe', {
-        method: 'POST',
-        body: formData,
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || data.message || 'Transcription failed');
-      }
-
-      setResult({
-        transcript: data.transcript,
-        language_code: data.language_code,
-        language_name: data.language_name || data.language_code,
-        confidence: data.confidence,
-      });
-
-      setStatus('completed');
-    } catch (err: unknown) {
-      const error = err as Error;
-      console.error('Transcription error:', error);
-      setStatus('recorded'); // Return to recorded so user can retry without losing recording
-      setErrorMessage(
-        error.message ||
-          'Failed to transcribe audio. Please verify backend is running.'
-      );
-    }
-  };
-
-  const copyTranscript = () => {
-    if (result?.transcript) {
-      navigator.clipboard.writeText(result.transcript);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+  const handleTextSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const messageToSend = textInput.trim();
+    if (!messageToSend) return;
+    setTextInput('');
+    await submitMessageToKadam(messageToSend);
   };
 
   return (
     <div className="kadam-app">
-      {/* 1. Header & Branding */}
+      {/* 1. Header */}
       <header className="kadam-header">
-        <div className="kadam-brand">
-          <div className="kadam-logo-badge">క</div>
-          <h1 className="kadam-title">KADAM</h1>
-        </div>
-        <p className="kadam-tagline">
-          Your voice-first government assistance companion
-        </p>
+        <div className="header-top-row">
+          <div className="kadam-brand">
+            <div className="kadam-logo-badge">క</div>
+            <div>
+              <h1 className="kadam-title">KADAM · CIVIC ASSISTANCE</h1>
+              <p className="kadam-tagline">
+                Voice-first troubleshooting for Indian government service applications
+              </p>
+            </div>
+          </div>
 
-        <div className="backend-indicator">
-          <span
-            className={`status-dot ${backendOnline ? 'connected' : ''}`}
-          ></span>
-          <span>
-            {backendOnline === null
-              ? 'Checking backend...'
-              : backendOnline
-              ? sarvamConfigured
-                ? 'Backend Connected'
-                : 'Backend Connected · API key not set (transcription unavailable)'
-              : 'Backend Disconnected'}
-          </span>
+          <div className="header-actions">
+            <div className="backend-indicator">
+              <span
+                className={`status-dot ${
+                  backendOnline
+                    ? sarvamConfigured
+                      ? 'connected'
+                      : 'warning'
+                    : ''
+                }`}
+              ></span>
+              <span>
+                {backendOnline === null
+                  ? 'Checking backend...'
+                  : backendOnline
+                  ? sarvamConfigured
+                    ? 'Backend Connected'
+                    : 'Connected · API key not set'
+                  : 'Backend Disconnected'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="btn-new-case"
+              onClick={() => startFreshSession(language)}
+              disabled={isSending}
+            >
+              🔄 New Case
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* 2. Main Voice Interaction Area */}
+      {/* 2. Language Controls */}
+      <LanguageSelector
+        language={language}
+        sttMode={sttMode}
+        onLanguageChange={handleLanguageChange}
+        onSttModeChange={setSttMode}
+        disabled={isSending}
+      />
+
+      {/* 3. Main Civic Workspace */}
       <main className="kadam-main">
-        {/* Guidance Box */}
-        <section className="guidance-box">
-          <h2 className="guidance-title">
-            Speak about your application problem
-          </h2>
-          <div className="guidance-languages">
-            <span className="lang-pill">English</span>
-            <span>or</span>
-            <span className="lang-pill">Telugu (తెలుగు)</span>
+        {backendOnline && !sarvamConfigured && (
+          <div className="no-key-notice">
+            ⚠️ <strong>Sarvam API key is not configured.</strong> The interface is ready,
+            but voice transcription, guided AI troubleshooting, and speech playback require
+            a valid <code>SARVAM_API_KEY</code> on the backend.
           </div>
+        )}
 
-          <div className="lang-selector-group">
-            <label htmlFor="lang-select">Detection Mode:</label>
-            <select
-              id="lang-select"
-              className="lang-select"
-              value={preferredLanguage}
-              onChange={(e) => setPreferredLanguage(e.target.value)}
-              disabled={status === 'recording' || status === 'transcribing'}
-            >
-              <option value="auto">Automatic (Sarvam Saaras v4)</option>
-              <option value="en-IN">Indian English (en-IN)</option>
-              <option value="te-IN">Telugu (te-IN)</option>
-            </select>
+        {/* Welcome & Problem Category Starters (before first turn) */}
+        {messages.length === 0 && (
+          <section className="welcome-panel">
+            <div>
+              <h2 className="welcome-heading">How can we help you today?</h2>
+              <p className="welcome-subtext">
+                Explain your government application problem in your own words (English or Telugu),
+                or paste the wording from a return/rejection notice.
+              </p>
+            </div>
+
+            <div className="supported-services-note">
+              <strong>Verified active services:</strong> PAN Services · Passport Services ·
+              National Scholarship Portal (NSP). <em>Other services are honestly marked unsupported rather than guessed.</em>
+            </div>
+
+            <div className="starter-grid">
+              {PROBLEM_STARTERS.map((starter) => (
+                <button
+                  key={starter.title}
+                  type="button"
+                  className="starter-card"
+                  onClick={() => submitMessageToKadam(starter.prompt)}
+                  disabled={isSending}
+                >
+                  <span className="starter-title">{starter.title}</span>
+                  <span className="starter-desc">{starter.desc}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Extracted Facts / State Strip (once conversation starts) */}
+        {messages.length > 0 && (
+          <section className="case-status-bar" aria-label="Case progress">
+            <div className="case-pills">
+              <span className="case-pill state-pill">State: {caseState}</span>
+              {facts?.serviceId && (
+                <span className="case-pill">Service: {facts.serviceId}</span>
+              )}
+              {facts?.issueType && (
+                <span className="case-pill">Issue: {facts.issueType}</span>
+              )}
+              {facts?.jurisdiction && (
+                <span className="case-pill">Jurisdiction: {facts.jurisdiction}</span>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Conversation Timeline */}
+        {messages.length > 0 && (
+          <section className="conversation-thread" aria-live="polite">
+            {messages.map((item) => (
+              <ChatMessage key={item.id} item={item} />
+            ))}
+          </section>
+        )}
+
+        {isSending && (
+          <div className="loading-inline">
+            <span className="spinner-sm"></span>
+            <span>Analyzing details and checking verified official instructions...</span>
           </div>
-        </section>
+        )}
 
-        {/* Error Notification */}
         {errorMessage && (
-          <div className="error-banner">
+          <div className="error-banner" role="alert">
             <span>⚠️</span>
             <div>{errorMessage}</div>
           </div>
         )}
 
-        {/* Recorder Box */}
-        <section
-          className={`recorder-section ${
-            status === 'recording' ? 'recording-active' : ''
-          }`}
-        >
-          {status === 'recording' && (
-            <div className="timer-display">
-              <span className="pulsing-rec-dot"></span>
-              <span>
-                0:{recordingSeconds < 10 ? `0${recordingSeconds}` : recordingSeconds} / 0:{MAX_RECORDING_SECONDS}
+        {/* 4. Voice + Editable Transcript + Text/Notice Input */}
+        <section className="composer-section">
+          <VoiceRecorder
+            sttMode={sttMode}
+            disabled={isSending}
+            onTranscribed={handleTranscribed}
+            onError={(msg) => setErrorMessage(msg || null)}
+          />
+
+          {pendingTranscript && (
+            <TranscriptPreview
+              transcript={pendingTranscript.text}
+              detectedLanguage={pendingTranscript.languageName}
+              languageCode={pendingTranscript.languageCode}
+              languageProbability={pendingTranscript.probability}
+              disabled={isSending}
+              onChange={(updated) =>
+                setPendingTranscript((prev) =>
+                  prev ? { ...prev, text: updated } : null
+                )
+              }
+              onConfirmSend={handleConfirmTranscript}
+              onDiscard={() => setPendingTranscript(null)}
+            />
+          )}
+
+          <form className="text-form" onSubmit={handleTextSubmit}>
+            <textarea
+              className="text-input-box"
+              rows={2}
+              value={textInput}
+              onChange={(e) => setTextInput(e.target.value)}
+              placeholder={
+                language === 'te-IN'
+                  ? 'మీ దరఖాస్తు సమస్యను ఇక్కడ టైప్ చేయండి లేదా నోటీసు సందేశాన్ని పేస్ట్ చేయండి...'
+                  : 'Type your application problem or paste notice wording here...'
+              }
+              disabled={isSending}
+              maxLength={2000}
+            />
+            <div className="text-form-footer">
+              <span className="privacy-hint">
+                🔒 Do not share Aadhaar numbers, OTPs, bank passwords, or private credentials.
               </span>
-              <span className="timer-limit-hint">(Max 25s)</span>
-            </div>
-          )}
-
-          {/* Action Buttons */}
-          <div className="action-buttons">
-            {status !== 'recording' ? (
               <button
-                className="btn btn-record"
-                onClick={startRecording}
-                disabled={status === 'transcribing'}
+                type="submit"
+                className="btn btn-primary"
+                disabled={isSending || textInput.trim().length === 0}
               >
-                <span>🎙️</span>
-                <span>{audioBlob ? 'Record Again' : 'Record Voice'}</span>
+                Send Message →
               </button>
-            ) : (
-              <button className="btn btn-stop" onClick={stopRecording}>
-                <span>⏹️</span>
-                <span>Stop Recording</span>
-              </button>
-            )}
-
-            {status === 'recorded' && (
-              <button
-                className="btn btn-transcribe"
-                onClick={transcribeAudio}
-              >
-                <span>⚡</span>
-                <span>Transcribe Speech</span>
-              </button>
-            )}
-
-            {(status === 'recorded' || status === 'completed') && (
-              <button className="btn btn-secondary" onClick={resetRecording}>
-                <span>🔄</span>
-                <span>Reset</span>
-              </button>
-            )}
-          </div>
-
-          {/* Audio Preview */}
-          {audioUrl && (
-            <div className="audio-preview-container">
-              <div className="audio-preview-label">Audio Preview</div>
-              <audio
-                controls
-                src={audioUrl}
-                className="audio-player"
-              />
             </div>
-          )}
-
-          {/* Loading Spinner during Sarvam transcription */}
-          {status === 'transcribing' && (
-            <div className="loading-indicator">
-              <div className="spinner"></div>
-              <span>Processing speech with Sarvam Saaras v4...</span>
-            </div>
-          )}
-        </section>
-
-        {/* 3. Transcript & Detection Results */}
-        <section className="transcript-card">
-          <div className="transcript-header">
-            <span className="transcript-title">Spoken Message</span>
-            <div className="meta-badges">
-              {result && (
-                <>
-                  <span className="badge-lang">
-                    {result.language_name}
-                  </span>
-                  <span className="badge-confidence">
-                    {(result.confidence * 100).toFixed(1)}% Confidence
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="transcript-content">
-            {result?.transcript ? (
-              result.transcript
-            ) : (
-              <span className="transcript-placeholder">
-                Your transcribed message will appear here...
-              </span>
-            )}
-          </div>
-
-          <div className="transcript-footer">
-            <span>
-              {result ? (
-                <>Detected language · Confidence</>
-              ) : (
-                <>Ready to transcribe English or Telugu voice</>
-              )}
-            </span>
-            {result?.transcript && (
-              <button className="btn-copy" onClick={copyTranscript}>
-                {copied ? '✓ Copied' : '📋 Copy Text'}
-              </button>
-            )}
-          </div>
+          </form>
         </section>
       </main>
 
-      {/* 4. Footer */}
+      {/* 5. Footer */}
       <footer className="kadam-footer">
         <span>Kadam · Voice-First Civic Assistance</span>
         <span>
-          Powered by <strong className="sarvam-badge">Sarvam AI (Saaras v4)</strong>
+          Powered by{' '}
+          <strong className="sarvam-badge">
+            Sarvam AI (Saaras v4 · 105B Conversations · Bulbul v4 Flash)
+          </strong>
         </span>
       </footer>
     </div>
