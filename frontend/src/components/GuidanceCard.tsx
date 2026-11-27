@@ -16,6 +16,7 @@ export const GuidanceCard: React.FC<GuidanceCardProps> = ({
 }) => {
   const spokenText = [
     guidance.answer,
+    ...(guidance.officialFacts || []),
     ...guidance.steps.map((step, idx) => `${idx + 1}. ${step}`),
     guidance.followUpQuestion || '',
   ]
@@ -36,6 +37,17 @@ export const GuidanceCard: React.FC<GuidanceCardProps> = ({
       </div>
 
       <p className="guidance-answer">{guidance.answer}</p>
+
+      {guidance.officialFacts && guidance.officialFacts.length > 0 && (
+        <div className="official-facts-box">
+          <h4 className="official-facts-heading">Verified Official Facts</h4>
+          <ul className="official-facts-list">
+            {guidance.officialFacts.map((fact, index) => (
+              <li key={index}>{fact}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {guidance.steps.length > 0 && (
         <div className="guidance-section">

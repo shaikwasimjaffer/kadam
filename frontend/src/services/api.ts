@@ -43,6 +43,9 @@ export interface SessionFacts {
   jurisdiction: string | null;
   issueType: string | null;
   applicationStage: string | null;
+  applicationType?: string | null;
+  applicantAgeCategory?: string | null;
+  applyingFor?: string | null;
   noticeText: string | null;
 }
 
@@ -57,6 +60,7 @@ export interface SourceCitation {
 
 export interface GuidancePayload {
   status: 'guidance' | 'needs_clarification' | 'unsupported';
+  officialFacts?: string[];
   answer: string;
   steps: string[];
   cautions: string[];
