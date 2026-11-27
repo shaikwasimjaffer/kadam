@@ -10,10 +10,10 @@ const STOP_WORDS = new Set([
   "a", "an", "the", "is", "are", "was", "were", "my", "i", "me", "to", "for",
   "of", "in", "on", "at", "and", "or", "with", "what", "how", "why", "do",
   "does", "did", "can", "it", "this", "that", "from", "have", "has", "been",
-  "about", "please", "tell", "help", "application", "government", "service"
+  "about", "please", "tell", "help", "application", "government", "service",
+  "should", "could", "would", "there", "here", "any", "get", "know", "want"
 ]);
 
-// Light synonym expansion for common citizen phrasing (not hardcoded answers, purely lexical recall)
 const SYNONYM_MAP = {
   stuck: ["pending", "delay", "delayed", "institute", "police", "verification"],
   arrived: ["pending", "dispatched", "received", "status"],
@@ -36,6 +36,10 @@ const SYNONYM_MAP = {
   police: ["verification", "pvr", "sho", "rpo"],
   complaint: ["grievance", "feedback", "srn", "helpline"],
 };
+
+// Specific information/location queries that MUST NOT fall back to generic status/procedure docs
+const SPECIFIC_UNCOVERED_QUERY_REGEX =
+  /\b(timings?|opening\s+hours?|working\s+hours?|office\s+hours?|saturday|sunday|holiday|closed|open\s+on|address|directions?|phone\s+number\s+of\s+\w+\s+(center|centre|office|psk)|begumpet|ameerpet|kukatpally|tolichowki)\b/i;
 
 export function getServiceCatalog() {
   return JSON.parse(readFileSync(CATALOG_PATH, "utf-8"));
@@ -73,28 +77,54 @@ export function loadAllKnowledgeSources() {
 }
 
 function tokenizeAndExpand(text) {
-  if (!text || typeof text !== "string") return [];
-  const rawTokens = text
+  if (!text || typeof text !== "string") return { raw: [], expanded: [] };
+  const normalizedTelugu = text
+    .replace(/డిఫెక్టివ్|సవరణ|తిరిగి/g, " defective returned correction ")
+    .replace(/పెండింగ్|ఆలస్యం/g, " pending delayed ")
+    .replace(/తిరస్కరించ/g, " rejected ")
+    .replace(/మైనర్|18\s*సంవత్సరాల\s*లోపు/g, " minor under18 representative assessee ")
+    .replace(/స్టేటస్/g, " status tracking ")
+    .replace(/డిస్క్రిపెన్సీ|పేరు\s*సరిపోలలేదు/g, " discrepancy mismatch ");
+
+  const raw = normalizedTelugu
     .toLowerCase()
     .replace(/under\s+18/g, "under18 minor")
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
     .filter((word) => word.length > 2 && !STOP_WORDS.has(word));
 
-  const expanded = new Set(rawTokens);
-  for (const token of rawTokens) {
+  const expanded = new Set(raw);
+  for (const token of raw) {
     const synonyms = SYNONYM_MAP[token];
     if (synonyms) {
       for (const syn of synonyms) expanded.add(syn);
     }
   }
-  return [...expanded];
+  return { raw, expanded: [...expanded] };
 }
 
 /**
- * Dynamic multi-field weighted retrieval across verified official knowledge documents.
- * Uses full conversation context (query, issueType, applicantAgeCategory, applicationType).
- * Returns [] if the service is inactive/unsupported or no matching documents exist.
+ * Infer likely active service(s) from query text when serviceId is not explicitly pre-selected,
+ * so central retrieval can supply relevant official evidence on Turn 1 without waiting for intake.
+ */
+function inferCandidateServices(queryText) {
+  const lower = (queryText || "").toLowerCase();
+  const candidates = new Set();
+  if (/(nsp|national\s+scholarship|scholarship|bonafide|ino|స్కాలర్)/.test(lower)) {
+    candidates.add("nsp");
+  }
+  if (/(pan\b|49a|protean|utiitsl|representative\s+assessee|discrepancy\s+letter|పాన్)/.test(lower)) {
+    candidates.add("pan");
+  }
+  if (/(passport|psk|rpo|police\s+verification|pvr|file\s+number|పాస్‌పోర్ట్)/.test(lower)) {
+    candidates.add("passport");
+  }
+  return [...candidates];
+}
+
+/**
+ * Dynamic multi-field relevance-gated retrieval across verified official knowledge documents.
+ * Never returns generic unrelated docs when the user asks about uncovered specifics (e.g. Begumpet PSK timings).
  */
 export function retrieveSources({
   serviceId,
@@ -102,19 +132,36 @@ export function retrieveSources({
   issueType,
   applicationType,
   applicantAgeCategory,
+  location,
+  requiresLocationSpecificEvidence,
   query,
 } = {}) {
-  if (!serviceId || !isServiceActive(serviceId)) {
-    return [];
+  const allSources = loadAllKnowledgeSources();
+  const queryText = [query, location, applicationType, applicantAgeCategory]
+    .filter(Boolean)
+    .join(" ");
+
+  // 1. Check if query asks for specific centre timings/location not present in any doc
+  const asksSpecificLocationOrHours =
+    Boolean(requiresLocationSpecificEvidence) ||
+    Boolean(location) ||
+    SPECIFIC_UNCOVERED_QUERY_REGEX.test(query || "");
+
+  // Determine which active service(s) to search
+  let targetServices = [];
+  if (serviceId) {
+    if (!isServiceActive(serviceId)) return [];
+    targetServices = [serviceId];
+  } else {
+    targetServices = inferCandidateServices(queryText);
+    if (targetServices.length === 0) return [];
   }
 
-  const serviceMeta = getActiveServices().find((s) => s.id === serviceId);
-  const allSources = loadAllKnowledgeSources();
-
   const serviceDocs = allSources.filter((source) => {
-    if (source.serviceId !== serviceId) return false;
+    if (!targetServices.includes(source.serviceId)) return false;
+    const meta = getActiveServices().find((s) => s.id === source.serviceId);
     if (
-      serviceMeta?.jurisdiction !== "central" &&
+      meta?.jurisdiction !== "central" &&
       jurisdiction &&
       source.jurisdiction !== jurisdiction
     ) {
@@ -123,56 +170,98 @@ export function retrieveSources({
     return true;
   });
 
-  if (serviceDocs.length === 0) {
-    return [];
-  }
+  if (serviceDocs.length === 0) return [];
 
-  const contextTokens = tokenizeAndExpand(
-    [query, applicationType, applicantAgeCategory].filter(Boolean).join(" ")
-  );
+  const { raw: rawTokens, expanded: contextTokens } = tokenizeAndExpand(queryText);
 
-  const scored = serviceDocs.map((source) => {
-    let score = 0.5; // base service match
-    const titleLower = (source.title || "").toLowerCase();
-    const topicLower = (source.topic || "").toLowerCase();
-    const sectionLower = (source.sourceSection || "").toLowerCase();
-    const contentLower = (source.content || "").toLowerCase();
+  const scored = serviceDocs
+    .map((source) => {
+      const titleLower = (source.title || "").toLowerCase();
+      const topicLower = (source.topic || "").toLowerCase();
+      const sectionLower = (source.sourceSection || "").toLowerCase();
+      const contentLower = (source.content || "").toLowerCase();
+      const searchableAll = `${titleLower} ${topicLower} ${sectionLower} ${contentLower}`;
 
-    if (issueType && source.issueTypes?.includes(issueType)) {
-      score += 4;
-    }
+      // If specific location was named, require that location token to actually appear in the doc
+      if (location) {
+        const locTokens = location
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length > 2);
+        const hasLocationMatch = locTokens.some((t) => searchableAll.includes(t));
+        if (!hasLocationMatch) {
+          return { source, score: 0, keywordHits: 0 };
+        }
+      }
 
-    // Strong contextual boost for minor PAN / representative assessee
-    if (
-      applicantAgeCategory === "minor" &&
-      (titleLower.includes("minor") || contentLower.includes("representative assessee"))
-    ) {
-      score += 8;
-    }
+      // If user asked for office hours / timings / Saturday, require hours-related keywords in the doc
+      if (asksSpecificLocationOrHours) {
+        const hasHoursOrLocation =
+          /(timings|opening\s+hours|working\s+hours|begumpet|saturday|sunday|center\s+address)/i.test(
+            searchableAll
+          );
+        if (!hasHoursOrLocation) {
+          return { source, score: 0, keywordHits: 0 };
+        }
+      }
 
-    if (
-      applicationType === "new" &&
-      (titleLower.includes("new pan") || contentLower.includes("form 49a"))
-    ) {
-      score += 4;
-    }
+      let score = 0;
+      let keywordHits = 0;
 
-    if (
-      applicationType === "correction" &&
-      (titleLower.includes("correction") || titleLower.includes("discrepancy"))
-    ) {
-      score += 3;
-    }
+      if (issueType && source.issueTypes?.includes(issueType)) {
+        score += 3;
+      }
 
-    for (const token of contextTokens) {
-      if (titleLower.includes(token)) score += 3;
-      if (topicLower.includes(token)) score += 2.5;
-      if (sectionLower.includes(token)) score += 2;
-      if (contentLower.includes(token)) score += 1;
-    }
+      if (
+        applicantAgeCategory === "minor" &&
+        (titleLower.includes("minor") || contentLower.includes("representative assessee"))
+      ) {
+        score += 8;
+        keywordHits += 1;
+      }
 
-    return { source, score };
-  });
+      if (
+        applicationType === "new" &&
+        (titleLower.includes("new pan") || contentLower.includes("form 49a"))
+      ) {
+        score += 4;
+        keywordHits += 1;
+      }
+
+      for (const token of contextTokens) {
+        let matched = false;
+        if (titleLower.includes(token)) {
+          score += 3;
+          matched = true;
+        }
+        if (topicLower.includes(token)) {
+          score += 2.5;
+          matched = true;
+        }
+        if (sectionLower.includes(token)) {
+          score += 2;
+          matched = true;
+        }
+        if (contentLower.includes(token)) {
+          score += 1;
+          matched = true;
+        }
+        if (matched) keywordHits += 1;
+      }
+
+      // If raw English tokens were provided and NONE matched at all, reject false positives
+      if (rawTokens.length > 0 && keywordHits === 0) {
+        return { source, score: 0, keywordHits: 0 };
+      }
+
+      // Non-ASCII (e.g. Telugu) query matching an active service without ASCII keywords
+      if (rawTokens.length === 0 && score === 0) {
+        score = 0.5;
+      }
+
+      return { source, score, keywordHits };
+    })
+    .filter((item) => item.score > 0);
 
   scored.sort((a, b) => b.score - a.score);
 

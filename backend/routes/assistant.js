@@ -80,11 +80,15 @@ router.post("/turn", checkRateLimit, async (req, res) => {
       });
     }
 
+    const includeDebug =
+      process.env.DEBUG_ASSIST === "true" && req.query?.debug === "true";
+
     const result = await processAssistTurn({
       sessionId,
       message,
       language,
       serviceId,
+      includeDebug,
     });
 
     return res.json(result);

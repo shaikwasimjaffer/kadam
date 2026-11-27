@@ -4,19 +4,8 @@ const sessions = new Map();
 const MAX_SESSIONS = 500;
 export const MAX_TURNS_PER_SESSION = 20;
 
-export const VALID_STATES = new Set([
-  "START",
-  "IDENTIFY_SERVICE",
-  "IDENTIFY_PROBLEM",
-  "COLLECT_DETAILS",
-  "RETRIEVE_SOURCES",
-  "GENERATE_GUIDANCE",
-  "COMPLETED",
-  "UNSUPPORTED",
-]);
-
 export function normalizeLanguage(language) {
-  return language === "te-IN" ? "te-IN" : "en-IN";
+  return language === "te-IN" || language === "te" ? "te-IN" : "en-IN";
 }
 
 export function createSession(language = "en-IN") {
@@ -30,16 +19,16 @@ export function createSession(language = "en-IN") {
   const session = {
     sessionId,
     language: normalizeLanguage(language),
-    state: "START",
-    facts: {
-      serviceId: null,
-      jurisdiction: null,
-      issueType: null,
+    state: "ACTIVE",
+    context: {
+      service: null,
+      intent: null,
+      issue: null,
       applicationStage: null,
       applicationType: null,
       applicantAgeCategory: null,
-      applyingFor: null,
-      noticeText: null,
+      location: null,
+      previousQuestions: [],
     },
     conversation: [],
     turnCount: 0,
@@ -65,22 +54,29 @@ export function appendMessage(session, role, content) {
   session.updatedAt = Date.now();
 }
 
-export function updateSessionFacts(session, validatedFacts) {
+export function updateSessionContext(session, updates = {}) {
   const allowedKeys = [
-    "serviceId",
-    "jurisdiction",
-    "issueType",
+    "service",
+    "intent",
+    "issue",
     "applicationStage",
     "applicationType",
     "applicantAgeCategory",
-    "applyingFor",
-    "noticeText",
+    "location",
   ];
 
   for (const key of allowedKeys) {
-    if (validatedFacts[key] !== undefined && validatedFacts[key] !== null) {
-      session.facts[key] = validatedFacts[key];
+    if (updates[key] !== undefined && updates[key] !== null && updates[key] !== "") {
+      session.context[key] = updates[key];
     }
   }
+
+  if (typeof updates.followUpQuestion === "string" && updates.followUpQuestion.trim()) {
+    session.context.previousQuestions.push(updates.followUpQuestion.trim());
+    if (session.context.previousQuestions.length > 10) {
+      session.context.previousQuestions.shift();
+    }
+  }
+
   session.updatedAt = Date.now();
 }

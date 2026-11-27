@@ -1,7 +1,9 @@
-const VALID_STATUSES = new Set([
-  "guidance",
-  "needs_clarification",
-  "unsupported",
+export const VALID_ACTIONS = new Set([
+  "DIRECT_ANSWER",
+  "ASK_CLARIFICATION",
+  "PROVIDE_PARTIAL_GUIDANCE",
+  "INSUFFICIENT_EVIDENCE",
+  "UNSUPPORTED_REQUEST",
 ]);
 
 const DEFAULT_CAUTION = {
@@ -10,74 +12,113 @@ const DEFAULT_CAUTION = {
 };
 
 const LIVE_ACCESS_CLAIM_REGEX =
-  /(i\s+(have\s+)?checked\s+your\s+(live\s+)?(application|status|record)|your\s+application\s+(is|was)\s+(currently\s+)?(approved|rejected|dispatched)\s+(in|on)\s+the\s+portal|i\s+(have\s+)?(submitted|updated|corrected)\s+your\s+application)/i;
+  /(i\s+(have\s+)?checked\s+your\s+(live\s+)?(application|status|record)|your\s+application\s+(is|was)\s+(currently\s+)?(approved|rejected|dispatched)\s+(in|on)\s+the\s+(government\s+)?portal|i\s+(have\s+)?(submitted|updated|corrected)\s+your\s+application)/i;
 
 const URL_REGEX = /https?:\/\/[^\s"'<>)]+/gi;
 
-const SERVICE_KEYWORDS = {
-  nsp: ["scholarship", "nsp", "scholarships.gov.in", "స్కాలర్‌షిప్"],
-  pan: ["pan", "protean", "utiitsl", "incometax", "49a", "representative assessee", "పాన్"],
-  passport: ["passport", "rpo", "psk", "passportindia", "police verification", "పాస్‌పోర్ట్"],
+const SERVICE_DOMAINS = {
+  nsp: "scholarships.gov.in",
+  pan: "incometax",
+  passport: "passportindia.gov.in",
 };
 
+const HOURS_OR_LOCATION_QUERY_REGEX =
+  /\b(timings?|opening\s+hours?|working\s+hours?|office\s+hours?|saturday|sunday|open\s+on|where\s+is|address|begumpet)\b/i;
+
+const TRACKING_SUBSTITUTION_REGEX =
+  /\b(15-digit\s+file\s+number|track\s+application\s+status|raise\s+a\s+grievance|grievance\s+status|police\s+verification)\b/i;
+
 /**
- * Validate AI-generated guidance against retrieved sources, session context,
- * URL allowlists, and non-fabrication safety constraints.
+ * Validate Sarvam 105B structured response against retrieved evidence,
+ * relevance to the citizen's actual question, URL allowlists, and safety rules.
  */
-export function validateGuidanceOutput(raw, retrievedSources, facts = {}, language = "en-IN") {
+export function validateModelOutput(
+  raw,
+  retrievedSources = [],
+  { userMessage = "", context = {}, language = "en-IN" } = {}
+) {
   const errors = [];
   const validSourceIds = new Set(retrievedSources.map((s) => s.sourceId));
   const allowedUrls = new Set(
     retrievedSources.map((s) => (s.officialUrl || "").toLowerCase().replace(/\/+$/, ""))
   );
 
-  let status =
-    typeof raw?.status === "string" && VALID_STATUSES.has(raw.status)
-      ? raw.status
+  let action =
+    typeof raw?.action === "string" && VALID_ACTIONS.has(raw.action)
+      ? raw.action
       : null;
 
-  if (!status) {
-    errors.push("Invalid or missing status field.");
-    status = "unsupported";
+  if (!action) {
+    errors.push("Invalid or missing 'action' field.");
+    action = "INSUFFICIENT_EVIDENCE";
   }
 
-  const answer =
-    typeof raw?.answer === "string" && raw.answer.trim().length > 0
-      ? raw.answer.trim()
+  const service =
+    typeof raw?.service === "string" && raw.service.trim()
+      ? raw.service.trim().toLowerCase()
+      : context.service || null;
+
+  const intent =
+    typeof raw?.intent === "string" && raw.intent.trim()
+      ? raw.intent.trim()
+      : context.intent || "general";
+
+  const responseText =
+    typeof raw?.response === "string" && raw.response.trim().length > 0
+      ? raw.response.trim()
       : "";
 
-  if (!answer) {
-    errors.push("Missing answer explanation.");
+  if (!responseText) {
+    errors.push("Missing 'response' text.");
   }
 
   const officialFacts = Array.isArray(raw?.officialFacts)
-    ? raw.officialFacts
-        .filter((f) => typeof f === "string" && f.trim().length > 0)
-        .map((f) => f.trim())
+    ? raw.officialFacts.filter((f) => typeof f === "string" && f.trim()).map((f) => f.trim())
     : [];
 
   const steps = Array.isArray(raw?.steps)
-    ? raw.steps
-        .filter((s) => typeof s === "string" && s.trim().length > 0)
-        .map((s) => s.trim())
+    ? raw.steps.filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim())
     : [];
 
-  const cautions = Array.isArray(raw?.cautions)
-    ? raw.cautions
-        .filter((c) => typeof c === "string" && c.trim().length > 0)
-        .map((c) => c.trim())
+  const limitations = Array.isArray(raw?.limitations)
+    ? raw.limitations.filter((l) => typeof l === "string" && l.trim()).map((l) => l.trim())
     : [];
 
-  // 1. Validate sourceIds strictly against retrieved evidence
-  const rawSourceIds = Array.isArray(raw?.sourceIds) ? raw.sourceIds : [];
-  const verifiedSourceIds = [...new Set(rawSourceIds.filter((id) => validSourceIds.has(id)))];
+  const followUpQuestion =
+    typeof raw?.follow_up_question === "string" && raw.follow_up_question.trim()
+      ? raw.follow_up_question.trim()
+      : null;
 
-  if (status === "guidance" && verifiedSourceIds.length === 0) {
-    errors.push("Guidance must cite at least one valid retrieved sourceId.");
+  // 1. Validate source IDs strictly against retrieved evidence
+  const rawSources = Array.isArray(raw?.sources) ? raw.sources : [];
+  const verifiedSourceIds = [...new Set(rawSources.filter((id) => validSourceIds.has(id)))];
+
+  const isGreetingOrMeta =
+    intent === "greeting" || intent === "general_help" || service === null;
+
+  // 2. If retrievedEvidence is empty on a government-service query, forbid DIRECT_ANSWER
+  if (
+    retrievedSources.length === 0 &&
+    action === "DIRECT_ANSWER" &&
+    !isGreetingOrMeta
+  ) {
+    errors.push(
+      "Cannot return DIRECT_ANSWER for a government service when retrievedEvidence is empty; use INSUFFICIENT_EVIDENCE, UNSUPPORTED_REQUEST, or ASK_CLARIFICATION."
+    );
   }
 
-  // 2. Reject arbitrary unverified URLs injected in text
-  const combinedText = [answer, ...officialFacts, ...steps, ...cautions].join(" ");
+  // 3. If DIRECT_ANSWER or PROVIDE_PARTIAL_GUIDANCE cites a service with evidence, require valid sourceId
+  if (
+    (action === "DIRECT_ANSWER" || action === "PROVIDE_PARTIAL_GUIDANCE") &&
+    retrievedSources.length > 0 &&
+    !isGreetingOrMeta &&
+    verifiedSourceIds.length === 0
+  ) {
+    errors.push("Answer using official evidence must cite at least one valid retrieved sourceId.");
+  }
+
+  // 4. Reject arbitrary unverified URLs in response text
+  const combinedText = [responseText, ...officialFacts, ...steps, ...limitations].join(" ");
   const foundUrls = combinedText.match(URL_REGEX) || [];
   for (const url of foundUrls) {
     const normalized = url.toLowerCase().replace(/[.,;)]+$/, "").replace(/\/+$/, "");
@@ -85,66 +126,77 @@ export function validateGuidanceOutput(raw, retrievedSources, facts = {}, langua
       (allowed) => allowed && (normalized === allowed || normalized.startsWith(allowed + "/"))
     );
     if (!isAllowed) {
-      errors.push(`Unverified URL found in response text: ${url}`);
+      errors.push(`Unverified URL in response: ${url}`);
     }
   }
 
-  // 3. Detect forbidden claims of live government portal access or submission
+  // 5. Reject fabricated live portal access or submission claims
   if (LIVE_ACCESS_CLAIM_REGEX.test(combinedText)) {
     errors.push("Response appears to claim live portal access or application submission.");
   }
 
-  // 4. Context contradiction checks
+  // 6. Relevance check: reject substituting status-tracking instructions for centre timings/location
+  const isTimingsOrLocationQuestion =
+    HOURS_OR_LOCATION_QUERY_REGEX.test(userMessage) ||
+    intent === "office_hours" ||
+    intent === "centre_location";
+
   if (
-    status === "guidance" &&
-    facts?.applicantAgeCategory === "minor" &&
-    facts?.serviceId === "pan"
+    isTimingsOrLocationQuestion &&
+    retrievedSources.length === 0 &&
+    TRACKING_SUBSTITUTION_REGEX.test(combinedText)
   ) {
-    const mentionsMinorContext =
+    errors.push(
+      "Irrelevant answer: user asked about centre timings/location, but response gave file-number tracking or grievance instructions."
+    );
+  }
+
+  // 7. Context consistency: minor PAN must address minor / Representative Assessee
+  const effectiveAge = raw?.contextUpdates?.applicantAgeCategory || context?.applicantAgeCategory;
+  if (
+    (action === "DIRECT_ANSWER" || action === "PROVIDE_PARTIAL_GUIDANCE") &&
+    effectiveAge === "minor" &&
+    service === "pan"
+  ) {
+    const mentionsMinor =
       /(minor|under\s*18|representative\s*assessee|parent|guardian|మైనర్|18|ప్రతినిధి|తల్లిదండ్ర|సంరక్షక)/i.test(
         combinedText
       );
-    if (!mentionsMinorContext) {
-      errors.push(
-        "Applicant is a minor (<18) applying for PAN, but guidance omitted Minor / Representative Assessee rules."
-      );
+    if (!mentionsMinor) {
+      errors.push("Applicant is a minor (<18) for PAN, but response omitted Minor / Representative Assessee rules.");
     }
   }
 
-  // 5. Cross-service contamination check
-  if (status === "guidance" && facts?.serviceId && SERVICE_KEYWORDS[facts.serviceId]) {
+  // 8. Cross-service portal contamination check
+  if (service && SERVICE_DOMAINS[service]) {
     const lowerCombined = combinedText.toLowerCase();
-    for (const [otherService, keywords] of Object.entries(SERVICE_KEYWORDS)) {
-      if (otherService === facts.serviceId) continue;
-      // Only flag if an unrelated portal domain is cited
-      const portalDomains = keywords.filter((k) => k.includes("."));
-      if (portalDomains.some((dom) => lowerCombined.includes(dom))) {
-        errors.push(`Response mentions unrelated service portal (${otherService}) for a ${facts.serviceId} case.`);
+    for (const [otherSvc, domainSubstr] of Object.entries(SERVICE_DOMAINS)) {
+      if (otherSvc !== service && lowerCombined.includes(domainSubstr)) {
+        errors.push(`Response mentions unrelated service domain (${domainSubstr}) for ${service}.`);
       }
     }
   }
 
   const defaultCaution = DEFAULT_CAUTION[language] || DEFAULT_CAUTION["en-IN"];
-  if (!cautions.includes(defaultCaution)) {
-    cautions.push(defaultCaution);
+  if (!limitations.includes(defaultCaution) && !isGreetingOrMeta) {
+    limitations.push(defaultCaution);
   }
-
-  const followUpQuestion =
-    typeof raw?.followUpQuestion === "string" && raw.followUpQuestion.trim().length > 0
-      ? raw.followUpQuestion.trim()
-      : null;
 
   return {
     valid: errors.length === 0,
     errors,
     normalized: {
-      status,
+      action,
+      service,
+      intent,
+      language: raw?.language === "te" || language === "te-IN" ? "te" : "en",
+      contextUpdates: raw?.contextUpdates || {},
       officialFacts,
-      answer,
+      response: responseText,
       steps,
-      cautions,
-      sourceIds: verifiedSourceIds,
-      followUpQuestion,
+      follow_up_question: followUpQuestion,
+      sources: verifiedSourceIds,
+      limitations,
     },
   };
 }

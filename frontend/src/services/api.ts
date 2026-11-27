@@ -40,13 +40,14 @@ export interface SessionInitResponse {
 
 export interface SessionFacts {
   serviceId: string | null;
-  jurisdiction: string | null;
+  jurisdiction?: string | null;
   issueType: string | null;
   applicationStage: string | null;
   applicationType?: string | null;
   applicantAgeCategory?: string | null;
   applyingFor?: string | null;
-  noticeText: string | null;
+  location?: string | null;
+  noticeText?: string | null;
 }
 
 export interface SourceCitation {
@@ -70,6 +71,8 @@ export interface GuidancePayload {
 export interface AssistTurnResponse {
   sessionId: string;
   state: string;
+  action?: string;
+  intent?: string;
   language: SupportedLanguage;
   facts: SessionFacts;
   reply: string;

@@ -349,6 +349,9 @@ export const App: React.FC = () => {
               {facts?.applicantAgeCategory && (
                 <span className="case-pill">Applicant: {facts.applicantAgeCategory}</span>
               )}
+              {facts?.location && (
+                <span className="case-pill">Location: {facts.location}</span>
+              )}
               {facts?.issueType && (
                 <span className="case-pill">Issue: {facts.issueType}</span>
               )}
