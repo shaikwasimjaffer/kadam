@@ -11,18 +11,11 @@ const VALID_ISSUE_TYPES = new Set([
 ]);
 
 const VALID_JURISDICTIONS = new Set(["central", "state"]);
+const VALID_STAGES = new Set(["rejected", "returned", "pending", "submitted", "draft"]);
+const VALID_APP_TYPES = new Set(["new", "existing", "correction"]);
+const VALID_AGE_CATEGORIES = new Set(["adult", "minor"]);
+const VALID_APPLYING_FOR = new Set(["self", "other"]);
 
-const VALID_STAGES = new Set([
-  "rejected",
-  "returned",
-  "pending",
-  "submitted",
-  "draft",
-]);
-
-/**
- * Build the intake system prompt tailored to the active catalog and session language.
- */
 function buildIntakeSystemPrompt(session, catalog) {
   const catalogSummary = catalog
     .map((s) => `- ${s.id} (${s.name}, jurisdiction: ${s.jurisdiction}, status: ${s.status})`)
@@ -30,54 +23,66 @@ function buildIntakeSystemPrompt(session, catalog) {
 
   const languageInstruction =
     session.language === "te-IN"
-      ? "Write nextQuestion in simple, respectful Telugu (తెలుగు script)."
-      : "Write nextQuestion in simple, clear Indian English.";
+      ? "Write nextQuestion naturally in clear, respectful Telugu (తెలుగు script)."
+      : "Write nextQuestion naturally in simple, clear Indian English.";
 
-  return `You are the intake assistant for Kadam. Kadam helps Indian citizens understand problems with government service applications.
+  return `You are the context-aware intake reasoning engine for Kadam, a civic assistance platform for Indian citizens.
 
 Known service catalog:
 ${catalogSummary}
 
-Your job:
-1. Identify the government serviceId from the catalog above ("nsp", "pan", "passport", "income_certificate", "caste_certificate"), or "other" if the citizen explicitly names a different service (e.g. Aadhaar, Ration Card, Driving License, or a state-specific scholarship portal like ePASS), or null if not yet mentioned.
-   - IMPORTANT: Only set serviceId to "nsp" if the citizen explicitly mentions "National Scholarship Portal" or "NSP". If they only say "scholarship" without naming the portal, keep serviceId as null and ask whether it is on the National Scholarship Portal (NSP) or another scheme/portal.
-2. Identify jurisdiction: "central", "state", or null.
-3. Identify issueType from ONLY these values: "application_rejection", "application_returned", "document_problem", "pending", "eligibility", "procedure", or null.
-4. Identify applicationStage from ONLY: "rejected", "returned", "pending", "submitted", "draft", or null.
-5. Extract noticeText if the citizen shared wording or specific reason from a notice/remark.
-6. Set requestsLiveStatus to true ONLY if the citizen is asking Kadam itself to check, look up, or predict their personal live application status (for example: "check my status", "what is my current status", "when will it be approved", "లైవ్ స్టేటస్ ఏమిటో చెప్పు"). If the citizen is asking HOW they can check status themselves (for example: "how do I check status?", "స్టేటస్ ఎలా చూడాలి?"), set requestsLiveStatus to false and set issueType to "procedure" or "pending".
-7. Identify missing information and ask ONE clear follow-up question at a time in nextQuestion.
-8. ${languageInstruction}
+Your task is to interpret the citizen's conversation dynamically (regardless of wording—for example, "my scholarship hasn't arrived", "2 months no update", or "stuck at institute" all refer to pending/delayed scholarship applications).
 
-Important rules:
-- Do NOT provide government rules, legal advice, or procedural steps here.
-- Do NOT assume an application is rejected when the citizen only says it is pending.
-- Do NOT invent application status or rejection reasons.
-- If serviceId is null, ask which government service or scheme the application is for.
-- If jurisdiction is "state" (such as income_certificate or caste_certificate) and the state is unknown, ask for the state.
-- For returned/rejected/document issues on an active service, ask for the reason or notice text if not yet shared; once the citizen shares a specific reason/document detail or confirms no notice was given, set readyForRetrieval to true.
-- For "pending", "eligibility", or "procedure" on an active service, once serviceId and issueType are clear, set readyForRetrieval to true.
+Extract and update these fields ONLY when evidenced by the conversation:
+1. serviceId: "nsp", "pan", "passport", "income_certificate", "caste_certificate", "other" (if the user explicitly names another service like Ration Card, Aadhaar, Driving License, or a state scholarship portal), or null if unclear.
+   - Only set "nsp" if the user explicitly mentions "National Scholarship Portal" / "NSP" OR if serviceId is already "nsp" in confirmed facts. If they only say "scholarship" without naming the portal, keep serviceId null and ask whether it is on the National Scholarship Portal (NSP) or another portal.
+2. jurisdiction: "central", "state", or null.
+3. issueType: "application_rejection", "application_returned", "document_problem", "pending", "eligibility", "procedure", or null.
+4. applicationStage: "rejected", "returned", "pending", "submitted", "draft", or null.
+5. applicationType: "new" (first-time application), "existing" (checking/updating an existing record), "correction" (changing details/fixing an issued card), or null.
+6. applicantAgeCategory: "minor" (if applicant is under 18 / a child / minor), "adult" (18 or above), or null.
+7. applyingFor: "self" or "other" (e.g., parent applying for child), or null.
+8. noticeText: exact wording or reason from a notice/remark if shared.
+9. requestsLiveStatus: true ONLY if the citizen is asking Kadam itself to look up, check, or predict their personal live application status (e.g., "check my status", "when will mine be approved?", "లైవ్ స్టేటస్ చెప్పు"). If they ask HOW to check status themselves ("how do I check status?", "స్టేటస్ ఎలా చూడాలి?"), set requestsLiveStatus to false and issueType to "procedure" or "pending".
 
-Already confirmed session facts: ${JSON.stringify(session.facts)}
+Follow-up question rules:
+- NEVER repeat a question for information already present in Confirmed Facts below.
+- If the citizen's message ALREADY gives enough context to retrieve relevant official guidance, set readyForRetrieval: true and nextQuestion: null immediately. Examples that ARE ready right away:
+  * "My PAN application got a discrepancy letter saying my name does not match Aadhaar." (service=pan, issue=document_problem, noticeText="name does not match Aadhaar" -> readyForRetrieval: true)
+  * "My PAN application is pending. How do I track status with my coupon number or acknowledgement number?" (service=pan, issue=pending/procedure -> readyForRetrieval: true)
+  * "My National Scholarship Portal application is marked defective because my bonafide certificate is blurred." (service=nsp, issue=document_problem -> readyForRetrieval: true)
+  * "My National Scholarship Portal money has not arrived and my form is stuck at the institute for two months." (service=nsp, issue=pending -> readyForRetrieval: true)
+  * "My Passport Seva application was put on hold by RPO due to a date of birth mismatch." (service=passport, issue=document_problem -> readyForRetrieval: true)
+  * "My passport application is pending after police verification. How do I check status?" (service=passport, issue=pending/procedure -> readyForRetrieval: true)
+- Ask ONE focused question at a time in nextQuestion ONLY when missing context materially changes the official guidance:
+  - If serviceId is null -> ask which government service/portal it is for.
+  - For PAN ("pan"):
+    * ONLY if the user gives a bare/unqualified PAN request with no tracking/discrepancy/correction details (e.g., "My PAN application is pending." or "I want to apply for a PAN."), ask whether it is a new first-time application or an existing PAN/correction (readyForRetrieval: false).
+    * If applicationType is "new" and applicantAgeCategory is null, ask whether the applicant is 18+ or a minor under 18 (readyForRetrieval: false), because minor PAN rules (Representative Assessee, Form 49A Col 14) differ from adult rules. Once age is answered ("under 18" -> minor, "18+" -> adult), set readyForRetrieval: true!
+    * If the user says only "My PAN application was returned" without stating any reason or notice text yet, ask for the remark/reason (readyForRetrieval: false).
+  - For NSP / Passport returned or rejected with NO reason/detail yet (e.g., "My NSP application was returned" or "My Passport was rejected"), ask what remark or issue is shown (readyForRetrieval: false).
+- Do NOT invent government rules, deadlines, fees, or live statuses here.
+- ${languageInstruction}
 
-Return ONLY valid JSON with this exact structure:
+Confirmed Facts so far: ${JSON.stringify(session.facts)}
+
+Return ONLY valid JSON:
 {
   "serviceId": null,
   "jurisdiction": null,
   "issueType": null,
   "applicationStage": null,
+  "applicationType": null,
+  "applicantAgeCategory": null,
+  "applyingFor": null,
   "noticeText": null,
   "requestsLiveStatus": false,
-  "knownFacts": {},
   "missingInformation": [],
   "nextQuestion": null,
   "readyForRetrieval": false
 }`;
 }
 
-/**
- * Validate and sanitize intake model output against strict allowlists.
- */
 export function validateIntakeOutput(raw, catalog, currentFacts) {
   const validServiceIds = new Set(catalog.map((s) => s.id));
   validServiceIds.add("other");
@@ -92,7 +97,6 @@ export function validateIntakeOutput(raw, catalog, currentFacts) {
       ? raw.jurisdiction
       : currentFacts.jurisdiction;
 
-  // Infer catalog jurisdiction when a known catalog service is selected
   if (serviceId && serviceId !== "other" && !jurisdiction) {
     const matched = catalog.find((s) => s.id === serviceId);
     if (matched) jurisdiction = matched.jurisdiction;
@@ -107,6 +111,22 @@ export function validateIntakeOutput(raw, catalog, currentFacts) {
     typeof raw?.applicationStage === "string" && VALID_STAGES.has(raw.applicationStage)
       ? raw.applicationStage
       : currentFacts.applicationStage;
+
+  const applicationType =
+    typeof raw?.applicationType === "string" && VALID_APP_TYPES.has(raw.applicationType)
+      ? raw.applicationType
+      : currentFacts.applicationType;
+
+  const applicantAgeCategory =
+    typeof raw?.applicantAgeCategory === "string" &&
+    VALID_AGE_CATEGORIES.has(raw.applicantAgeCategory)
+      ? raw.applicantAgeCategory
+      : currentFacts.applicantAgeCategory;
+
+  const applyingFor =
+    typeof raw?.applyingFor === "string" && VALID_APPLYING_FOR.has(raw.applyingFor)
+      ? raw.applyingFor
+      : currentFacts.applyingFor;
 
   const noticeText =
     typeof raw?.noticeText === "string" && raw.noticeText.trim().length > 0
@@ -124,6 +144,9 @@ export function validateIntakeOutput(raw, catalog, currentFacts) {
       jurisdiction,
       issueType,
       applicationStage,
+      applicationType,
+      applicantAgeCategory,
+      applyingFor,
       noticeText,
     },
     requestsLiveStatus: Boolean(raw?.requestsLiveStatus),
@@ -132,15 +155,11 @@ export function validateIntakeOutput(raw, catalog, currentFacts) {
   };
 }
 
-/**
- * Run Sarvam 105B intake extraction on the current conversation.
- */
 export async function runIntake(session) {
   const catalog = getServiceCatalog();
   const systemPrompt = buildIntakeSystemPrompt(session, catalog);
 
-  // Keep recent turns to stay concise and focused
-  const recentTurns = session.conversation.slice(-8).map((msg) => ({
+  const recentTurns = session.conversation.slice(-10).map((msg) => ({
     role: msg.role,
     content: msg.content,
   }));

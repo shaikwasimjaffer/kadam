@@ -9,26 +9,16 @@ export const VALID_STATES = new Set([
   "IDENTIFY_SERVICE",
   "IDENTIFY_PROBLEM",
   "COLLECT_DETAILS",
-  "CONFIRM_DETAILS",
   "RETRIEVE_SOURCES",
   "GENERATE_GUIDANCE",
   "COMPLETED",
   "UNSUPPORTED",
 ]);
 
-/**
- * Normalize supported language codes.
- * @param {string | undefined | null} language
- * @returns {"en-IN" | "te-IN"}
- */
 export function normalizeLanguage(language) {
   return language === "te-IN" ? "te-IN" : "en-IN";
 }
 
-/**
- * Create and store a new conversation session.
- * @param {string} [language]
- */
 export function createSession(language = "en-IN") {
   if (sessions.size >= MAX_SESSIONS) {
     const oldestKey = sessions.keys().next().value;
@@ -46,6 +36,9 @@ export function createSession(language = "en-IN") {
       jurisdiction: null,
       issueType: null,
       applicationStage: null,
+      applicationType: null,
+      applicantAgeCategory: null,
+      applyingFor: null,
       noticeText: null,
     },
     conversation: [],
@@ -58,21 +51,11 @@ export function createSession(language = "en-IN") {
   return session;
 }
 
-/**
- * Retrieve an existing session by ID.
- * @param {string} sessionId
- */
 export function getSession(sessionId) {
   if (!sessionId || typeof sessionId !== "string") return null;
   return sessions.get(sessionId) || null;
 }
 
-/**
- * Append a turn message to session history.
- * @param {ReturnType<typeof createSession>} session
- * @param {"user" | "assistant"} role
- * @param {string} content
- */
 export function appendMessage(session, role, content) {
   session.conversation.push({
     role,
@@ -82,17 +65,15 @@ export function appendMessage(session, role, content) {
   session.updatedAt = Date.now();
 }
 
-/**
- * Update only whitelisted fact keys on the session.
- * @param {ReturnType<typeof createSession>} session
- * @param {Partial<typeof session.facts>} validatedFacts
- */
 export function updateSessionFacts(session, validatedFacts) {
   const allowedKeys = [
     "serviceId",
     "jurisdiction",
     "issueType",
     "applicationStage",
+    "applicationType",
+    "applicantAgeCategory",
+    "applyingFor",
     "noticeText",
   ];
 

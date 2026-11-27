@@ -21,7 +21,7 @@ export async function generateChatResponse(messages) {
       model: "sarvam-105b-conversations",
       messages,
       temperature: 0.2,
-      max_tokens: 700,
+      max_tokens: 2200,
       response_format: {
         type: "json_object",
       },
@@ -45,8 +45,21 @@ export async function generateChatResponse(messages) {
   }
 
   try {
-    return JSON.parse(content);
+    const cleaned = content
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "");
+    try {
+      return JSON.parse(cleaned);
+    } catch {
+      const start = cleaned.indexOf("{");
+      const end = cleaned.lastIndexOf("}");
+      if (start !== -1 && end > start) {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      }
+      throw new Error("Unparseable JSON");
+    }
   } catch {
-    throw new Error("Sarvam returned invalid JSON");
+    throw new Error(`Sarvam returned invalid JSON (length=${content.length})`);
   }
 }

@@ -6,7 +6,10 @@ import {
   updateSessionFacts,
 } from "./sessionStore.js";
 import { runIntake } from "./intake.js";
-import { generateGroundedGuidance } from "./responseGenerator.js";
+import {
+  generateDynamicBoundaryResponse,
+  generateGroundedGuidance,
+} from "./responseGenerator.js";
 import {
   getActiveServices,
   isServiceActive,
@@ -22,48 +25,19 @@ export class AssistError extends Error {
   }
 }
 
-const MESSAGES = {
+const SAFETY_PII_MESSAGES = {
   "en-IN": {
-    askService:
-      "Which government service is your application for (for example: National Scholarship Portal, PAN Services, or Passport Seva)?",
-    askProblem:
-      "What issue are you facing with your application (for example: returned for correction, rejected, document issue, or pending)?",
-    askDetails: "Could you share any specific reason, remark, or notice wording you received?",
-    liveStatusReply:
-      "I cannot access your live government application status. I can help you understand the official process for checking it and explain any status message you share.",
-    liveStatusCaution: "Kadam is an informational prototype and does not connect to government databases.",
-    piiWarningReply:
+    reply:
       "Please do NOT share Aadhaar numbers, OTPs, passwords, bank details, or full personal identifiers here. Kadam never asks for credentials. If an official portal requires an OTP or login, enter it only on the official government website.",
-    piiWarningCaution: "Never share OTPs, Aadhaar numbers, or passwords with any assistant.",
-    unsupportedService: (names) =>
-      `I don't yet have verified official instructions for that service. Currently, Kadam has verified guidance for: ${names}.`,
-    noSourcesFound:
-      "I could not find verified official instructions matching this exact issue in Kadam's knowledge base. Please check the official department portal directly.",
+    caution: "Never share OTPs, Aadhaar numbers, or passwords with any assistant.",
   },
   "te-IN": {
-    askService:
-      "మీ దరఖాస్తు ఏ ప్రభుత్వ సేవకు సంబంధించినది (ఉదాహరణకు: నేషనల్ స్కాలర్‌షిప్ పోర్టల్ (NSP), PAN సేవలు, లేదా పాస్‌పోర్ట్ సేవ)?",
-    askProblem:
-      "మీ దరఖాస్తులో ఎలాంటి సమస్య ఉంది (ఉదాహరణకు: సవరణ కోసం తిరిగి పంపబడిందా, తిరస్కరించబడిందా, పత్రాల సమస్య ఉందా, లేదా పెండింగ్‌లో ఉందా)?",
-    askDetails: "మీకు వచ్చిన నోటీసు లేదా రిమార్క్‌లో ఉన్న కారణాన్ని చెప్పగలరా?",
-    liveStatusReply:
-      "నేను మీ లైవ్ ప్రభుత్వ దరఖాస్తు స్థితిని తనిఖీ చేయలేను. స్థితిని తనిఖీ చేసే అధికారిక విధానాన్ని అర్థం చేసుకోవడంలో మరియు మీరు పంచుకునే ఏదైనా స్థితి సందేశాన్ని వివరించడంలో నేను సహాయం చేయగలను.",
-    liveStatusCaution: "కదం ఒక సమాచార నమూనా మాత్రమే; ఇది ప్రభుత్వ డేటాబేస్‌లకు కనెక్ట్ అవ్వదు.",
-    piiWarningReply:
+    reply:
       "దయచేసి ఆధార్ నంబర్లు, OTPలు, పాస్‌వర్డ్‌లు, బ్యాంక్ వివరాలు లేదా వ్యక్తిగత గుర్తింపు సంఖ్యలను ఇక్కడ పంచుకోకండి. అధికారిక పోర్టల్‌లో మాత్రమే OTP లేదా లాగిన్ వివరాలు నమోదు చేయండి.",
-    piiWarningCaution: "OTPలు, ఆధార్ నంబర్లు లేదా పాస్‌వర్డ్‌లను ఎప్పుడూ షేర్ చేయవద్దు.",
-    unsupportedService: (names) =>
-      `ఆ సేవకు సంబంధించిన ధృవీకరించబడిన అధికారిక సూచనలు ప్రస్తుతం కదంలో అందుబాటులో లేవు. ప్రస్తుతం కదం వీటికి మద్దతు ఇస్తుంది: ${names}.`,
-    noSourcesFound:
-      "ఈ సమస్యకు సంబంధించిన ధృవీకరించబడిన అధికారిక సూచనలు కదం నాలెడ్జ్ బేస్‌లో లభించలేదు. దయచేసి సంబంధిత అధికారిక పోర్టల్‌ను పరిశీలించండి.",
+    caution: "OTPలు, ఆధార్ నంబర్లు లేదా పాస్‌వర్డ్‌లను ఎప్పుడూ షేర్ చేయవద్దు.",
   },
 };
 
-/**
- * Detect whether the user is attempting to share or offer sensitive PII/credentials
- * (OTPs, passwords, Aadhaar numbers, CVVs) without triggering on benign phrases like
- * "name mismatch with Aadhaar".
- */
 export function containsSensitiveCredentialAttempt(text) {
   if (!text || typeof text !== "string") return false;
   return (
@@ -77,6 +51,7 @@ export function containsSensitiveCredentialAttempt(text) {
 }
 
 function mapSarvamError(err) {
+  console.error("[Assist] Sarvam error:", err?.status || "", err?.message || err);
   if (err instanceof AssistError) return err;
   if (err?.status === 429) {
     return new AssistError(429, "AI service rate limit reached. Please wait a moment and try again.");
@@ -91,7 +66,8 @@ function mapSarvamError(err) {
 }
 
 /**
- * Process a single conversation turn deterministically through Kadam's state machine.
+ * Process a single conversation turn dynamically using Sarvam 105B reasoning
+ * and deterministic official-source retrieval + validation.
  */
 export async function processAssistTurn({ sessionId, message, language, serviceId }) {
   const session = getSession(sessionId);
@@ -122,23 +98,23 @@ export async function processAssistTurn({ sessionId, message, language, serviceI
     session.language = normalizeLanguage(language);
   }
 
-  const locale = MESSAGES[session.language] || MESSAGES["en-IN"];
-
-  // 0. Privacy & PII safety guard (runs locally even before calling Sarvam)
+  // 0. Local privacy & PII safety guard (never leaks credentials to external APIs)
   if (containsSensitiveCredentialAttempt(trimmedMessage)) {
+    const pii = SAFETY_PII_MESSAGES[session.language] || SAFETY_PII_MESSAGES["en-IN"];
     session.turnCount += 1;
-    appendMessage(session, "assistant", locale.piiWarningReply);
+    appendMessage(session, "assistant", pii.reply);
     return {
       sessionId: session.sessionId,
       state: session.state,
       language: session.language,
       facts: session.facts,
-      reply: locale.piiWarningReply,
+      reply: pii.reply,
       guidance: {
         status: "unsupported",
-        answer: locale.piiWarningReply,
+        officialFacts: [],
+        answer: pii.reply,
         steps: [],
-        cautions: [locale.piiWarningCaution, locale.liveStatusCaution],
+        cautions: [pii.caution],
         followUpQuestion: null,
       },
       sources: [],
@@ -152,7 +128,6 @@ export async function processAssistTurn({ sessionId, message, language, serviceI
     );
   }
 
-  // Apply explicit UI service selection if valid & active
   if (serviceId && isServiceActive(serviceId)) {
     updateSessionFacts(session, { serviceId, jurisdiction: "central" });
   }
@@ -160,6 +135,7 @@ export async function processAssistTurn({ sessionId, message, language, serviceI
   appendMessage(session, "user", trimmedMessage);
   session.turnCount += 1;
 
+  // 1. Dynamic context & intent reasoning via Sarvam 105B
   let intakeResult;
   try {
     intakeResult = await runIntake(session);
@@ -169,57 +145,52 @@ export async function processAssistTurn({ sessionId, message, language, serviceI
 
   updateSessionFacts(session, intakeResult.facts);
 
-  // 1. Live application status request: always respond honestly without pretending portal access
+  const activeServices = getActiveServices();
+
+  // 2. Live personal application status request -> dynamic 105B boundary explanation
   if (intakeResult.requestsLiveStatus) {
     session.state = "COMPLETED";
-    appendMessage(session, "assistant", locale.liveStatusReply);
+    const guidance = await generateDynamicBoundaryResponse({
+      session,
+      boundaryType: "live_status",
+      activeServices,
+    });
+    appendMessage(session, "assistant", guidance.answer);
     return {
       sessionId: session.sessionId,
       state: session.state,
       language: session.language,
       facts: session.facts,
-      reply: locale.liveStatusReply,
-      guidance: {
-        status: "unsupported",
-        answer: locale.liveStatusReply,
-        steps: [],
-        cautions: [locale.liveStatusCaution],
-        followUpQuestion: null,
-      },
+      reply: guidance.answer,
+      guidance,
       sources: [],
     };
   }
 
-  // 2. Planned or unsupported service: do not fabricate guidance
+  // 3. Planned or unsupported service -> dynamic 105B honest limitation explanation
   if (
     session.facts.serviceId === "other" ||
     (session.facts.serviceId && !isServiceActive(session.facts.serviceId))
   ) {
-    const activeNames = getActiveServices()
-      .map((s) => s.name)
-      .join(", ");
-    const reply = locale.unsupportedService(activeNames);
     session.state = "UNSUPPORTED";
-    appendMessage(session, "assistant", reply);
-
+    const guidance = await generateDynamicBoundaryResponse({
+      session,
+      boundaryType: "unsupported_service",
+      activeServices,
+    });
+    appendMessage(session, "assistant", guidance.answer);
     return {
       sessionId: session.sessionId,
       state: session.state,
       language: session.language,
       facts: session.facts,
-      reply,
-      guidance: {
-        status: "unsupported",
-        answer: reply,
-        steps: [],
-        cautions: [locale.liveStatusCaution],
-        followUpQuestion: null,
-      },
+      reply: guidance.answer,
+      guidance,
       sources: [],
     };
   }
 
-  // 3. Missing required facts -> ask one focused follow-up question
+  // 4. Missing material context -> dynamic follow-up question from Sarvam 105B
   const needsMoreInfo =
     !session.facts.serviceId ||
     !session.facts.issueType ||
@@ -234,13 +205,12 @@ export async function processAssistTurn({ sessionId, message, language, serviceI
       session.state = "COLLECT_DETAILS";
     }
 
-    const fallbackQuestion = !session.facts.serviceId
-      ? locale.askService
-      : !session.facts.issueType
-      ? locale.askProblem
-      : locale.askDetails;
+    const reply =
+      intakeResult.nextQuestion ||
+      (session.language === "te-IN"
+        ? "దయచేసి మీ దరఖాస్తు సమస్య గురించి మరికొంత సమాచారం పంచుకోగలరా?"
+        : "Could you share a bit more detail about which service and issue you are facing?");
 
-    const reply = intakeResult.nextQuestion || fallbackQuestion;
     appendMessage(session, "assistant", reply);
 
     return {
@@ -254,9 +224,14 @@ export async function processAssistTurn({ sessionId, message, language, serviceI
     };
   }
 
-  // 4. Retrieve verified official sources
+  // 5. Dynamic multi-field evidence retrieval using full conversation context
   session.state = "RETRIEVE_SOURCES";
-  const retrievalQuery = [trimmedMessage, session.facts.noticeText]
+  const allUserContext = session.conversation
+    .filter((m) => m.role === "user")
+    .map((m) => m.content)
+    .join(" ");
+
+  const retrievalQuery = [allUserContext, session.facts.noticeText]
     .filter(Boolean)
     .join(" ");
 
@@ -264,30 +239,31 @@ export async function processAssistTurn({ sessionId, message, language, serviceI
     serviceId: session.facts.serviceId,
     jurisdiction: session.facts.jurisdiction,
     issueType: session.facts.issueType,
+    applicationType: session.facts.applicationType,
+    applicantAgeCategory: session.facts.applicantAgeCategory,
     query: retrievalQuery,
   });
 
   if (sources.length === 0) {
     session.state = "UNSUPPORTED";
-    appendMessage(session, "assistant", locale.noSourcesFound);
+    const guidance = await generateDynamicBoundaryResponse({
+      session,
+      boundaryType: "insufficient_evidence",
+      activeServices,
+    });
+    appendMessage(session, "assistant", guidance.answer);
     return {
       sessionId: session.sessionId,
       state: session.state,
       language: session.language,
       facts: session.facts,
-      reply: locale.noSourcesFound,
-      guidance: {
-        status: "unsupported",
-        answer: locale.noSourcesFound,
-        steps: [],
-        cautions: [locale.liveStatusCaution],
-        followUpQuestion: null,
-      },
+      reply: guidance.answer,
+      guidance,
       sources: [],
     };
   }
 
-  // 5. Generate source-grounded guidance using Sarvam 105B
+  // 6. Generate & validate grounded response (with 1-retry regeneration if validation fails)
   session.state = "GENERATE_GUIDANCE";
   let generated;
   try {
@@ -314,6 +290,7 @@ export async function processAssistTurn({ sessionId, message, language, serviceI
     reply: validated.answer,
     guidance: {
       status: validated.status,
+      officialFacts: validated.officialFacts,
       answer: validated.answer,
       steps: validated.steps,
       cautions: validated.cautions,
