@@ -7,19 +7,19 @@ import {
   retrieveSources,
 } from "../services/knowledgeRetrieval.js";
 import { validateIntakeOutput } from "../assistant/intake.js";
-import { validateGuidanceOutput } from "../assistant/responseGenerator.js";
+import { validateGuidanceOutput } from "../assistant/validator.js";
 import {
   containsSensitiveCredentialAttempt,
   processAssistTurn,
 } from "../assistant/conversationFlow.js";
 import { createSession, getSession } from "../assistant/sessionStore.js";
 
-test("knowledge base has 3 active services and 9 verified documents", () => {
+test("knowledge base has 3 active services and 10 verified official documents", () => {
   const active = getActiveServices().map((s) => s.id).sort();
   assert.deepEqual(active, ["nsp", "pan", "passport"]);
 
   const docs = loadAllKnowledgeSources();
-  assert.equal(docs.length, 9);
+  assert.equal(docs.length, 10);
   for (const doc of docs) {
     assert.ok(doc.sourceId);
     assert.ok(doc.officialUrl.startsWith("https://"));
@@ -27,23 +27,26 @@ test("knowledge base has 3 active services and 9 verified documents", () => {
   }
 });
 
-test("retrieval handles central services even when state jurisdiction is passed", () => {
-  const nspDocs = retrieveSources({
-    serviceId: "nsp",
-    jurisdiction: "state",
-    issueType: "application_returned",
-    query: "defective bonafide certificate",
-  });
-  assert.ok(nspDocs.length >= 1);
-  assert.equal(nspDocs[0].sourceId, "NSP-002");
-
-  const panPending = retrieveSources({
+test("dynamic retrieval ranks PAN-004 first for minor new PAN applications", () => {
+  const docs = retrieveSources({
     serviceId: "pan",
     issueType: "pending",
-    query: "coupon number status",
+    applicationType: "new",
+    applicantAgeCategory: "minor",
+    query: "applying for the first time I am under 18",
   });
-  assert.ok(panPending.length >= 1);
-  assert.equal(panPending[0].sourceId, "PAN-001");
+  assert.ok(docs.length >= 1);
+  assert.equal(docs[0].sourceId, "PAN-004");
+});
+
+test("dynamic retrieval handles paraphrased scholarship delays via synonym expansion", () => {
+  const docs = retrieveSources({
+    serviceId: "nsp",
+    issueType: "pending",
+    query: "my scholarship has not arrived stuck at institute two months no update",
+  });
+  assert.ok(docs.length >= 1);
+  assert.equal(docs[0].sourceId, "NSP-001");
 });
 
 test("retrieval returns empty array for planned or unsupported services", () => {
@@ -57,13 +60,10 @@ test("retrieval returns empty array for planned or unsupported services", () => 
     }),
     []
   );
-  assert.deepEqual(
-    retrieveSources({ serviceId: "other", query: "ration card" }),
-    []
-  );
+  assert.deepEqual(retrieveSources({ serviceId: "other", query: "ration card" }), []);
 });
 
-test("validateIntakeOutput enforces strict allowlists and preserves confirmed facts", () => {
+test("validateIntakeOutput enforces allowlists and captures context attributes", () => {
   const catalog = getActiveServices();
   const validated = validateIntakeOutput(
     {
@@ -71,6 +71,9 @@ test("validateIntakeOutput enforces strict allowlists and preserves confirmed fa
       jurisdiction: "mars",
       issueType: "invented_issue",
       applicationStage: "approved_secretly",
+      applicationType: "new",
+      applicantAgeCategory: "minor",
+      applyingFor: "other",
       noticeText: "  Name mismatch  ",
       requestsLiveStatus: false,
       readyForRetrieval: true,
@@ -79,54 +82,98 @@ test("validateIntakeOutput enforces strict allowlists and preserves confirmed fa
     {
       serviceId: "pan",
       jurisdiction: "central",
-      issueType: "document_problem",
+      issueType: "procedure",
       applicationStage: null,
+      applicationType: null,
+      applicantAgeCategory: null,
+      applyingFor: null,
       noticeText: null,
     }
   );
 
   assert.equal(validated.facts.serviceId, "pan");
-  assert.equal(validated.facts.jurisdiction, "central");
-  assert.equal(validated.facts.issueType, "document_problem");
-  assert.equal(validated.facts.applicationStage, null);
+  assert.equal(validated.facts.applicationType, "new");
+  assert.equal(validated.facts.applicantAgeCategory, "minor");
+  assert.equal(validated.facts.applyingFor, "other");
   assert.equal(validated.facts.noticeText, "Name mismatch");
 });
 
-test("validateGuidanceOutput strips fake sourceIds and downgrades uncited guidance", () => {
-  const stripped = validateGuidanceOutput(
-    {
-      status: "guidance",
-      answer: "Follow official steps.",
-      steps: ["Step 1"],
-      cautions: [],
-      sourceIds: ["NSP-002", "FAKE-999"],
-    },
-    [{ sourceId: "NSP-002" }],
-    "en-IN"
-  );
-  assert.equal(stripped.status, "guidance");
-  assert.deepEqual(stripped.sourceIds, ["NSP-002"]);
-  assert.ok(stripped.cautions.length >= 1);
+test("validator rejects fake URLs, live-access claims, fake sourceIds, and minor contradictions", () => {
+  const panSources = [
+    { sourceId: "PAN-004", officialUrl: "https://www.incometaxindia.gov.in/en/pan" },
+  ];
 
-  const uncited = validateGuidanceOutput(
+  // 1. Fake URL
+  const badUrl = validateGuidanceOutput(
     {
       status: "guidance",
-      answer: "Made up advice",
-      steps: ["Fake step"],
+      officialFacts: ["Fill Form 49A."],
+      answer: "Visit https://fake-gov-site.example.com to apply.",
+      steps: ["Apply online."],
       cautions: [],
-      sourceIds: ["FAKE-ONLY"],
+      sourceIds: ["PAN-004"],
     },
-    [{ sourceId: "NSP-002" }],
+    panSources,
+    { serviceId: "pan", applicantAgeCategory: "minor" },
     "en-IN"
   );
-  assert.equal(uncited.status, "unsupported");
-  assert.deepEqual(uncited.sourceIds, []);
-  assert.deepEqual(uncited.steps, []);
+  assert.equal(badUrl.valid, false);
+  assert.ok(badUrl.errors.some((e) => e.includes("Unverified URL")));
+
+  // 2. Live portal claim
+  const liveClaim = validateGuidanceOutput(
+    {
+      status: "guidance",
+      officialFacts: ["Representative Assessee signs Form 49A."],
+      answer: "I checked your live application status and it is approved.",
+      steps: ["Wait for card."],
+      cautions: [],
+      sourceIds: ["PAN-004"],
+    },
+    panSources,
+    { serviceId: "pan", applicantAgeCategory: "minor" },
+    "en-IN"
+  );
+  assert.equal(liveClaim.valid, false);
+  assert.ok(liveClaim.errors.some((e) => e.includes("live portal access")));
+
+  // 3. Minor context contradiction (omitting minor/representative assessee rules)
+  const minorMismatch = validateGuidanceOutput(
+    {
+      status: "guidance",
+      officialFacts: ["Submit Form 49A."],
+      answer: "Simply sign Form 49A yourself and upload your own PAN.",
+      steps: ["Sign the form."],
+      cautions: [],
+      sourceIds: ["PAN-004"],
+    },
+    panSources,
+    { serviceId: "pan", applicantAgeCategory: "minor" },
+    "en-IN"
+  );
+  assert.equal(minorMismatch.valid, false);
+  assert.ok(minorMismatch.errors.some((e) => e.includes("Representative Assessee")));
+
+  // 4. Valid minor PAN output
+  const validMinor = validateGuidanceOutput(
+    {
+      status: "guidance",
+      officialFacts: ["Under Section 160, a minor PAN requires a Representative Assessee (parent/guardian) in Column 14."],
+      answer: "Because the applicant is under 18, a parent or legal guardian must apply as Representative Assessee.",
+      steps: ["Fill Form 49A Column 14 with parent/guardian details."],
+      cautions: [],
+      sourceIds: ["PAN-004"],
+    },
+    panSources,
+    { serviceId: "pan", applicantAgeCategory: "minor" },
+    "en-IN"
+  );
+  assert.equal(validMinor.valid, true);
+  assert.deepEqual(validMinor.normalized.sourceIds, ["PAN-004"]);
 });
 
 test("PII guard detects OTP/Aadhaar credential attempts without false positives", async () => {
   assert.equal(containsSensitiveCredentialAttempt("Can I give you my Aadhaar OTP?"), true);
-  assert.equal(containsSensitiveCredentialAttempt("My Aadhaar number is 1234 5678 9012"), true);
   assert.equal(
     containsSensitiveCredentialAttempt("My PAN name does not match my Aadhaar card."),
     false

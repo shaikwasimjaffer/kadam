@@ -90,10 +90,10 @@ Kadam-/
 |   |-- vite.config.ts
 |
 |-- backend/
-|   |-- assistant/             # sessionStore, intake, responseGenerator, conversationFlow
+|   |-- assistant/             # sessionStore, intake, validator, responseGenerator, conversationFlow
 |   |-- knowledge/
 |   |   |-- nsp/               # application-status, defective-application, rejection-and-grievance
-|   |   |-- pan/               # application-status, application-errors, correction-process
+|   |   |-- pan/               # application-status, application-errors, correction-process, new-pan-and-minor
 |   |   |-- passport/          # application-status, police-verification, appointment-and-grievance
 |   |   |-- service-catalog.json
 |   |-- routes/                # health.js, voice.js, assistant.js

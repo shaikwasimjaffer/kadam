@@ -21,9 +21,9 @@
 | **Transcript editing** | `TranscriptPreview.tsx` provides an editable `<textarea>`, provider language probability label, and explicit `Confirm & Send to Kadam →` gate. | **Working** |
 | **Service selection** | Added `ServiceSelector.tsx` (`Auto-detect`, `Scholarship (NSP)`, `PAN Services`, `Passport Seva`) plus dynamic `GET /api/assist/services`. | **Working** |
 | **Language handling** | Session language (`en-IN` / `te-IN`) is stored in `sessionStore.js` and enforced across intake, guidance, and Bulbul TTS. | **Working** |
-| **Conversation** | Controlled state machine (`START` → `IDENTIFY_SERVICE` / `IDENTIFY_PROBLEM` / `COLLECT_DETAILS` → `COMPLETED` / `UNSUPPORTED`) asks one focused question at a time without blindly guessing generic `"scholarship"`. | **Working** |
-| **Knowledge retrieval** | Deterministic retrieval across 9 curated JSON files (`knowledge/{nsp,pan,passport}/`), handling central services safely even when users mention a state name. | **Working** |
-| **AI response & citations** | `validateGuidanceOutput` strips fake `sourceId`s and downgrades to `unsupported` if zero verified citations remain; `SourceCard.tsx` displays department, section, verified date, and clickable official URL. | **Working** |
+| **Conversation** | Dynamic context-aware state machine (`START` → `IDENTIFY_SERVICE` / `IDENTIFY_PROBLEM` / `COLLECT_DETAILS` → `COMPLETED` / `UNSUPPORTED`) powered by `sarvam-105b-conversations`; tracks `applicationType` & `applicantAgeCategory` (e.g., Minor PAN), never repeats answered questions, and dynamically generates boundary explanations with zero hardcoded scripts. | **Working** |
+| **Knowledge retrieval** | Dynamic weighted multi-field retrieval with synonym expansion across 10 curated JSON files (`knowledge/{nsp,pan,passport}/`, including `PAN-004` Minor & Representative Assessee rules). | **Working** |
+| **AI response & citations** | `validator.js` + `responseGenerator.js` separate Verified Official Facts from explanations, strip fake `sourceId`s, block unverified URLs, reject live-access claims/context contradictions, and auto-regenerate once on validation failure before safe fallback. | **Working** |
 | **Text-to-speech** | `POST /api/voice/speak` (`bulbul:v4-flash`) verified returning base64 MP3 in `en-IN` (`simran_en_customer`) and `te-IN` (`kavitha_te_conversation`), cached client-side. | **Working** |
 | **Mobile interface** | Responsive `@media (max-width: 600px)` CSS verified via `vite build` & zero `oxlint` warnings. Physical Android device testing pending. | **Partially working** *(CSS verified; physical device pending)* |
 | **Error handling** | Stale `404` sessions auto-recover seamlessly in `App.tsx`; `503` without `SARVAM_API_KEY`; `400` on empty/oversized inputs; `429` rate/turn limits (`trust proxy` enabled). | **Working** |
@@ -41,6 +41,7 @@
 | `PAN-001` | PAN Services | `https://www.incometaxindia.gov.in/en/pan` | 2026-11-27 | `200 OK` | **Verified** |
 | `PAN-002` | PAN Services | `https://www.proteantech.in` | 2026-11-27 | `200 OK` | **Verified** |
 | `PAN-003` | PAN Services | `https://www.incometaxindia.gov.in/en/pan` | 2026-11-27 | `200 OK` | **Verified** |
+| `PAN-004` | PAN Services (New & Minor Form 49A) | `https://www.incometaxindia.gov.in/en/pan` | 2026-11-27 | `200 OK` | **Verified** |
 | `PASS-001` | Passport Seva | `https://www.passportindia.gov.in/psp` | 2026-11-27 | `200 OK` | **Verified** |
 | `PASS-002` | Passport Seva | `https://www.passportindia.gov.in/psp` | 2026-11-27 | `200 OK` | **Verified** |
 | `PASS-003` | Passport Seva | `https://www.passportindia.gov.in/psp` | 2026-11-27 | `200 OK` | **Verified** |

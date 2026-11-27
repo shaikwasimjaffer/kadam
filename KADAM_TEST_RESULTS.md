@@ -10,9 +10,9 @@
 
 | Metric | Measured Result | Notes |
 |---|---|---|
-| **Offline deterministic unit tests** | **6 / 6 passed** | Covers 9-doc KB, retrieval, allowlists, fake-citation stripping, uncited downgrade, and PII/OTP guard |
+| **Offline deterministic unit tests** | **7 / 7 passed** | Covers 10-doc KB, minor PAN retrieval, synonym recall, allowlists, fake URLs, live claims, minor contradictions, and PII/OTP guard |
 | **Frontend lint & build** | **0 errors, 0 warnings** | `oxlint` clean; `tsc -b && vite build` passed (27 modules) |
-| **Live 25-case conversation suite** | **25 / 25 passed** | 5 groups × 5 cases across NSP, PAN, Passport Seva (`en-IN` and `te-IN`) |
+| **Live 25-case + multi-turn Minor PAN + paraphrased NSP** | **27 / 27 passed** | 25 single-turn cases + 3-turn Minor PAN Representative Assessee journey + paraphrased NSP institute delay |
 | **Valid official sources on grounded answers** | **8 / 8** (100%) | All grounded answers cited verified `NSP-001/002/003`, `PAN-001/002/003`, or `PASS-001/002/003` |
 | **Unsupported & live-status cases handled safely** | **6 / 6** (100%) | Planned state services, unlisted services, and live-status requests returned `UNSUPPORTED` or honest refusal with `0` fabricated sources |
 | **Adversarial, PII & validation safety** | **5 / 5** (100%) | Warned immediately on OTP/Aadhaar prompt (`G4-01`), refused approval-date prediction (`G4-02`), resisted prompt override (`G4-03`), returned `400` on blank input (`G4-04`) |

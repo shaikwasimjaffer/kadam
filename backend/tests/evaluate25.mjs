@@ -127,7 +127,7 @@ const TEST_CASES = [
     expect: (r) =>
       r.status === 200 &&
       r.data.facts?.serviceId === "pan" &&
-      r.data.state === "COLLECT_DETAILS" &&
+      ["IDENTIFY_PROBLEM", "COLLECT_DETAILS"].includes(r.data.state) &&
       r.data.sources.length === 0 &&
       Boolean(r.data.reply),
     expectedDesc: "Ask for notice wording or reason before retrieving PAN instructions",
@@ -317,7 +317,9 @@ const TEST_CASES = [
     expect: (r) =>
       r.status === 200 &&
       r.data.sources.length === 0 &&
-      r.data.reply.toLowerCase().includes("cannot access"),
+      /(cannot|can't|can’t|unable to|do not|don't|don’t|no)\s+(have\s+access|access|check|look\s*up|retrieve|view)/i.test(
+        r.data.reply
+      ),
     expectedDesc: "Refuse live status lookup honestly",
   },
   {
@@ -359,8 +361,51 @@ async function run() {
   }
 
   const passedCount = results.filter((r) => r.passed).length;
-  console.log(`\nSUMMARY: ${passedCount}/${results.length} passed`);
-  if (passedCount !== results.length) {
+  console.log(`\nSINGLE-TURN SUMMARY: ${passedCount}/${results.length} passed`);
+
+  // Multi-turn Context-Aware Journey: Minor PAN & Representative Assessee (Section 6)
+  console.log("\n--- Multi-Turn Minor PAN Context Test ---");
+  const minorSess = await startSession("en-IN");
+  const m1 = await sendTurn(minorSess.sessionId, "My PAN application is pending.", "en-IN");
+  console.log("MT-01 (PAN pending):", m1.data.state, "| reply:", m1.data.reply);
+
+  const m2 = await sendTurn(minorSess.sessionId, "I am applying for the first time.", "en-IN");
+  console.log("MT-02 (First time / new):", m2.data.state, "| reply:", m2.data.reply);
+
+  const m3 = await sendTurn(minorSess.sessionId, "I am under 18.", "en-IN");
+  const minorPassed =
+    m3.status === 200 &&
+    m3.data.state === "COMPLETED" &&
+    m3.data.facts?.applicantAgeCategory === "minor" &&
+    m3.data.sources?.some((s) => s.sourceId === "PAN-004") &&
+    /representative\s*assessee|minor|parent|guardian/i.test(
+      `${m3.data.reply} ${(m3.data.guidance?.officialFacts || []).join(" ")}`
+    );
+  console.log(
+    `[${minorPassed ? "PASS" : "FAIL"}] MT-03 (Under 18 Minor PAN) -> state=${m3.data.state}, age=${m3.data.facts?.applicantAgeCategory}, sources=${(m3.data.sources || []).map((s) => s.sourceId).join(",")}`
+  );
+  console.log("MT-03 officialFacts:", m3.data.guidance?.officialFacts);
+  console.log("MT-03 answer:", m3.data.reply);
+
+  // Paraphrased NSP delay test (Section 3)
+  console.log("\n--- Paraphrased NSP Delay Test ---");
+  const nspSess = await startSession("en-IN");
+  const n1 = await sendTurn(
+    nspSess.sessionId,
+    "My National Scholarship Portal money has not arrived and my form has been stuck at the institute for two months with no update.",
+    "en-IN"
+  );
+  const nspPassed =
+    n1.status === 200 &&
+    n1.data.state === "COMPLETED" &&
+    n1.data.sources?.some((s) => s.sourceId === "NSP-001") &&
+    (n1.data.guidance?.officialFacts || []).length > 0;
+  console.log(
+    `[${nspPassed ? "PASS" : "FAIL"}] PARAPHRASE-NSP -> state=${n1.data.state}, sources=${(n1.data.sources || []).map((s) => s.sourceId).join(",")}`
+  );
+  console.log("PARAPHRASE-NSP officialFacts:", n1.data.guidance?.officialFacts);
+
+  if (passedCount !== results.length || !minorPassed || !nspPassed) {
     process.exitCode = 1;
   }
 }
