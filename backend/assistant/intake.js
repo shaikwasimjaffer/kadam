@@ -44,7 +44,7 @@ Your job:
 3. Identify issueType from ONLY these values: "application_rejection", "application_returned", "document_problem", "pending", "eligibility", "procedure", or null.
 4. Identify applicationStage from ONLY: "rejected", "returned", "pending", "submitted", "draft", or null.
 5. Extract noticeText if the citizen shared wording or specific reason from a notice/remark.
-6. Set requestsLiveStatus to true ONLY if the citizen is asking Kadam to check/look up their live personal application status on a portal.
+6. Set requestsLiveStatus to true ONLY if the citizen is asking Kadam itself to check, look up, or predict their personal live application status (for example: "check my status", "what is my current status", "when will it be approved", "లైవ్ స్టేటస్ ఏమిటో చెప్పు"). If the citizen is asking HOW they can check status themselves (for example: "how do I check status?", "స్టేటస్ ఎలా చూడాలి?"), set requestsLiveStatus to false and set issueType to "procedure" or "pending".
 7. Identify missing information and ask ONE clear follow-up question at a time in nextQuestion.
 8. ${languageInstruction}
 
