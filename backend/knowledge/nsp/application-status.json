@@ -1,0 +1,12 @@
+{
+  "sourceId": "NSP-001",
+  "serviceId": "nsp",
+  "jurisdiction": "central",
+  "issueTypes": ["pending", "procedure", "eligibility"],
+  "title": "NSP Application Stages, Verification Delays & Status Tracking",
+  "department": "National Scholarship Portal (Ministry of Electronics & IT)",
+  "officialUrl": "https://scholarships.gov.in/Students",
+  "sourceSection": "Student Login & Application Verification Stages",
+  "verifiedAt": "2026-11-27",
+  "content": "On the National Scholarship Portal (scholarships.gov.in/Students), submitted applications pass sequentially through Institute Nodal Officer (INO) verification, District/State Nodal Officer (DNO/SNO) verification, and Ministry/PFMS disbursement checks. If your application shows 'Pending at Institute Level' or 'Pending at District/State Level': (1) Log in under Applicant Login (Fresh or Renewal) on scholarships.gov.in/Students and open 'Check Your Status' / Milestones to see which level currently holds the application and whether any remark was added; (2) Confirm you completed OTR/Aadhaar authentication and bank seeding requirements; (3) If verification is delayed at the institute level, contact your school or college Scholarship Nodal Officer with your Application ID and original documents; (4) Check scheme-specific verification closing timelines published on the portal, as applications must be verified by the INO/DNO before each scheme's cut-off date."
+}

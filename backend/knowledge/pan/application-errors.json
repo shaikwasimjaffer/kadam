@@ -1,0 +1,12 @@
+{
+  "sourceId": "PAN-002",
+  "serviceId": "pan",
+  "jurisdiction": "central",
+  "issueTypes": ["application_returned", "application_rejection", "document_problem"],
+  "title": "PAN Discrepancy Letter & Application Error Resolution",
+  "department": "Income Tax Department / Protean (TIN-PAN)",
+  "officialUrl": "https://www.proteantech.in",
+  "sourceSection": "Discrepancy Letter & Return Slip Procedure",
+  "verifiedAt": "2026-11-27",
+  "content": "When the Income Tax Department or processing unit (Protean/UTIITSL) finds missing details or a mismatch in name, parent's name, date of birth, photo, or signature between your PAN form, Aadhaar/ID proofs, and database records, it issues a Discrepancy Letter (objection notice) with a Return Slip. Steps: (1) Read the Return Slip/Annexure carefully to see what you entered versus what is on record and note the exact objection; (2) Gather valid self-attested supporting documents bridging the mismatch (such as Birth Certificate, Passport, Marriage Certificate, Gazette Notification, or valid photo ID); (3) Attach the barcoded Return Slip containing your Acknowledgement Number on top of the self-attested copies and send them to the official processing address printed on your notice; (4) Respond within the stated deadline (typically 30 days from letter date), or the application may be closed as unresolved."
+}

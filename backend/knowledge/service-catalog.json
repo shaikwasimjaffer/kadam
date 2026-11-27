@@ -1,11 +1,26 @@
 [
   {
+    "id": "nsp",
+    "name": "National Scholarship Portal (NSP)",
+    "jurisdiction": "central",
+    "supportedIssues": [
+      "pending",
+      "application_returned",
+      "application_rejection",
+      "document_problem",
+      "eligibility",
+      "procedure"
+    ],
+    "status": "active"
+  },
+  {
     "id": "pan",
     "name": "PAN Services",
     "jurisdiction": "central",
     "supportedIssues": [
-      "application_rejection",
+      "pending",
       "application_returned",
+      "application_rejection",
       "document_problem",
       "procedure"
     ],
@@ -13,25 +28,13 @@
   },
   {
     "id": "passport",
-    "name": "Passport Services",
+    "name": "Passport Seva",
     "jurisdiction": "central",
     "supportedIssues": [
-      "application_rejection",
-      "application_returned",
-      "document_problem",
       "pending",
-      "procedure"
-    ],
-    "status": "active"
-  },
-  {
-    "id": "nsp",
-    "name": "National Scholarship Portal",
-    "jurisdiction": "central",
-    "supportedIssues": [
       "application_returned",
+      "application_rejection",
       "document_problem",
-      "eligibility",
       "procedure"
     ],
     "status": "active"

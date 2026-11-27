@@ -1,0 +1,12 @@
+{
+  "sourceId": "PASS-002",
+  "serviceId": "passport",
+  "jurisdiction": "central",
+  "issueTypes": ["pending", "application_returned", "procedure"],
+  "title": "Passport Police Verification Pending & Adverse Report Guidance",
+  "department": "Ministry of External Affairs (Passport Seva)",
+  "officialUrl": "https://www.passportindia.gov.in/psp",
+  "sourceSection": "Police Verification Stages",
+  "verifiedAt": "2026-11-27",
+  "content": "If your Passport Seva status shows 'Pending for physical police verification' or 'Police Verification Report (PVR) is not clear / pending': (1) Your local police station (SHO) or District Police / LIU office has not yet sent a clear verification report to the Regional Passport Office (RPO); (2) Keep your application acknowledgment receipt, original identity proof, and current address proofs ready and follow up with your local police station if verification has been pending for a long period; (3) If the RPO issued an adverse remark or Show Cause Notice based on Police Verification, log in to passportindia.gov.in/psp to read the notice remarks and visit your jurisdictional RPO during public inquiry hours with supporting address/identity proof."
+}

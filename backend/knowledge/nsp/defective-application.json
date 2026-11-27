@@ -1,0 +1,12 @@
+{
+  "sourceId": "NSP-002",
+  "serviceId": "nsp",
+  "jurisdiction": "central",
+  "issueTypes": ["application_returned", "document_problem"],
+  "title": "NSP Defective Application & Document Correction Procedure",
+  "department": "National Scholarship Portal (Ministry of Electronics & IT)",
+  "officialUrl": "https://scholarships.gov.in/Students",
+  "sourceSection": "Defective Application Resubmission",
+  "verifiedAt": "2026-11-27",
+  "content": "On the National Scholarship Portal (scholarships.gov.in/Students), an application marked 'Defective' or returned by an Institute, District, State, or Ministry Nodal Officer is not permanently rejected—it gives the student a window to fix errors and resubmit before the defect-correction deadline. Steps: (1) Log in under Applicant Login on scholarships.gov.in/Students and check Application Status / Milestones to read the Nodal Officer's exact remark; (2) Under 'My Applications', open the application and select 'Fill/Edit Application Form' to update mismatched details (academic marks, fee structure, category, or bank details); (3) If documents such as Bonafide Certificate, Income Certificate, Fee Receipt, or Bank Passbook were rejected or illegible, delete the faulty file and upload a clear scanned copy within portal format/size limits; (4) Click 'Final Submit' so status changes back to pending verification. Do NOT click 'Withdraw Application' unless you want to permanently close it. Contact your Institute Nodal Officer (INO) if fields appear locked."
+}

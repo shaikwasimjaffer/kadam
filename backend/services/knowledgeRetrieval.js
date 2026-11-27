@@ -1,10 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const CATALOG_PATH = join(__dirname, "../knowledge/service-catalog.json");
-const SOURCES_PATH = join(__dirname, "../knowledge/sources.json");
+const KNOWLEDGE_DIR = join(__dirname, "../knowledge");
+const CATALOG_PATH = join(KNOWLEDGE_DIR, "service-catalog.json");
 
 const STOP_WORDS = new Set([
   "a", "an", "the", "is", "are", "was", "were", "my", "i", "me", "to", "for",
@@ -38,6 +38,31 @@ export function isServiceActive(serviceId) {
 }
 
 /**
+ * Load all curated knowledge documents from service subdirectories (nsp/, pan/, passport/).
+ */
+export function loadAllKnowledgeSources() {
+  const docs = [];
+  const entries = readdirSync(KNOWLEDGE_DIR);
+
+  for (const entry of entries) {
+    const fullPath = join(KNOWLEDGE_DIR, entry);
+    if (!statSync(fullPath).isDirectory()) continue;
+
+    const files = readdirSync(fullPath).filter((f) => f.endsWith(".json"));
+    for (const file of files) {
+      const parsed = JSON.parse(readFileSync(join(fullPath, file), "utf-8"));
+      if (Array.isArray(parsed)) {
+        docs.push(...parsed);
+      } else if (parsed && typeof parsed === "object") {
+        docs.push(parsed);
+      }
+    }
+  }
+
+  return docs;
+}
+
+/**
  * Tokenize a query string into meaningful lowercase keywords.
  * @param {string} text
  * @returns {string[]}
@@ -63,31 +88,45 @@ export function retrieveSources({ serviceId, jurisdiction, issueType, query } = 
     return [];
   }
 
-  const sources = JSON.parse(readFileSync(SOURCES_PATH, "utf-8"));
+  const serviceMeta = getActiveServices().find((s) => s.id === serviceId);
+  const allSources = loadAllKnowledgeSources();
   const queryTokens = tokenize(query);
 
-  const candidates = sources.filter((source) => {
+  // Filter strictly by active serviceId; only enforce jurisdiction for non-central services
+  const serviceDocs = allSources.filter((source) => {
     if (source.serviceId !== serviceId) return false;
-    if (jurisdiction && source.jurisdiction !== jurisdiction) return false;
-    if (issueType && !source.issueTypes.includes(issueType)) return false;
+    if (
+      serviceMeta?.jurisdiction !== "central" &&
+      jurisdiction &&
+      source.jurisdiction !== jurisdiction
+    ) {
+      return false;
+    }
     return true;
   });
 
-  if (candidates.length === 0) {
+  if (serviceDocs.length === 0) {
     return [];
   }
 
-  const scored = candidates.map((source) => {
-    let score = 1; // Base score for matching service + filters
-    const titleLower = source.title.toLowerCase();
-    const contentLower = source.content.toLowerCase();
+  // Prefer exact issueType matches, falling back to all docs in the active service if none tagged
+  const issueMatched =
+    issueType ? serviceDocs.filter((s) => s.issueTypes?.includes(issueType)) : serviceDocs;
+  const candidates = issueMatched.length > 0 ? issueMatched : serviceDocs;
 
-    if (issueType && source.issueTypes.includes(issueType)) {
-      score += 3;
+  const scored = candidates.map((source) => {
+    let score = 1;
+    const titleLower = (source.title || "").toLowerCase();
+    const contentLower = (source.content || "").toLowerCase();
+    const sectionLower = (source.sourceSection || "").toLowerCase();
+
+    if (issueType && source.issueTypes?.includes(issueType)) {
+      score += 4;
     }
 
     for (const token of queryTokens) {
       if (titleLower.includes(token)) score += 3;
+      if (sectionLower.includes(token)) score += 2;
       if (contentLower.includes(token)) score += 1;
     }
 
