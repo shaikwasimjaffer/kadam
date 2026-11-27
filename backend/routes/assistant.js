@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { createSession } from "../assistant/sessionStore.js";
 import { AssistError, processAssistTurn } from "../assistant/conversationFlow.js";
+import { getActiveServices } from "../services/knowledgeRetrieval.js";
 
 const router = Router();
 
-// Lightweight per-IP rate limiting for AI conversation turns
+// Lightweight per-IP rate limiting for AI conversation turns (with periodic stale-entry pruning)
 const rateBuckets = new Map();
 const RATE_WINDOW_MS = 60 * 1000;
 const MAX_REQUESTS_PER_WINDOW = 30;
@@ -12,6 +13,13 @@ const MAX_REQUESTS_PER_WINDOW = 30;
 function checkRateLimit(req, res, next) {
   const ip = req.ip || "unknown";
   const now = Date.now();
+
+  if (rateBuckets.size > 500) {
+    for (const [key, val] of rateBuckets.entries()) {
+      if (now - val.windowStart > RATE_WINDOW_MS) rateBuckets.delete(key);
+    }
+  }
+
   const entry = rateBuckets.get(ip);
 
   if (!entry || now - entry.windowStart > RATE_WINDOW_MS) {
@@ -28,6 +36,21 @@ function checkRateLimit(req, res, next) {
   entry.count += 1;
   return next();
 }
+
+/**
+ * GET /api/assist/services
+ * Exposes the active verified service catalog dynamically to the UI.
+ */
+router.get("/services", (req, res) => {
+  res.json({
+    services: getActiveServices().map((s) => ({
+      id: s.id,
+      name: s.name,
+      jurisdiction: s.jurisdiction,
+      supportedIssues: s.supportedIssues,
+    })),
+  });
+});
 
 /**
  * POST /api/assist/sessions
@@ -49,7 +72,7 @@ router.post("/sessions", (req, res) => {
  */
 router.post("/turn", checkRateLimit, async (req, res) => {
   try {
-    const { sessionId, message, language } = req.body || {};
+    const { sessionId, message, language, serviceId } = req.body || {};
 
     if (!sessionId || typeof sessionId !== "string") {
       return res.status(400).json({
@@ -61,6 +84,7 @@ router.post("/turn", checkRateLimit, async (req, res) => {
       sessionId,
       message,
       language,
+      serviceId,
     });
 
     return res.json(result);

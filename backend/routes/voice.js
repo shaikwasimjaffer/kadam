@@ -20,6 +20,13 @@ const MAX_VOICE_REQUESTS_PER_WINDOW = 30;
 function checkVoiceRateLimit(req, res, next) {
   const ip = req.ip || "unknown";
   const now = Date.now();
+
+  if (voiceRateBuckets.size > 500) {
+    for (const [key, val] of voiceRateBuckets.entries()) {
+      if (now - val.windowStart > VOICE_RATE_WINDOW_MS) voiceRateBuckets.delete(key);
+    }
+  }
+
   const entry = voiceRateBuckets.get(ip);
 
   if (!entry || now - entry.windowStart > VOICE_RATE_WINDOW_MS) {

@@ -39,7 +39,8 @@ Known service catalog:
 ${catalogSummary}
 
 Your job:
-1. Identify the government serviceId from the catalog above ("pan", "passport", "nsp", "income_certificate", "caste_certificate"), or "other" if the citizen explicitly names a different government service (e.g. Aadhaar, Ration Card, Driving License), or null if not yet mentioned.
+1. Identify the government serviceId from the catalog above ("nsp", "pan", "passport", "income_certificate", "caste_certificate"), or "other" if the citizen explicitly names a different service (e.g. Aadhaar, Ration Card, Driving License, or a state-specific scholarship portal like ePASS), or null if not yet mentioned.
+   - IMPORTANT: Only set serviceId to "nsp" if the citizen explicitly mentions "National Scholarship Portal" or "NSP". If they only say "scholarship" without naming the portal, keep serviceId as null and ask whether it is on the National Scholarship Portal (NSP) or another scheme/portal.
 2. Identify jurisdiction: "central", "state", or null.
 3. Identify issueType from ONLY these values: "application_rejection", "application_returned", "document_problem", "pending", "eligibility", "procedure", or null.
 4. Identify applicationStage from ONLY: "rejected", "returned", "pending", "submitted", "draft", or null.

@@ -11,26 +11,33 @@ const DEFAULT_CAUTION = {
   "te-IN": "కదం మీ లైవ్ దరఖాస్తు స్థితిని తనిఖీ చేయలేదు లేదా ఏ ప్రభుత్వ పోర్టల్‌ను యాక్సెస్ చేయలేదు.",
 };
 
+const NO_CITATION_FALLBACK = {
+  "en-IN":
+    "I could not verify supporting official references for this specific detail. Please verify directly on the official department portal.",
+  "te-IN":
+    "ఈ నిర్దిష్ట వివరాలకు తగిన అధికారిక ఆధారాలను నేను ధృవీకరించలేకపోయాను. దయచేసి సంబంధిత అధికారిక ప్రభుత్వ పోర్టల్‌లో నేరుగా పరిశీలించండి.",
+};
+
 /**
  * Validate guidance JSON and strip any hallucinated source IDs.
- * Exported separately so citation validation can be unit-tested cleanly.
+ * If status is "guidance" but zero valid sourceIds remain, downgrade to "unsupported".
  */
 export function validateGuidanceOutput(raw, retrievedSources, language = "en-IN") {
   const validSourceIds = new Set(retrievedSources.map((s) => s.sourceId));
 
-  const status =
+  let status =
     typeof raw?.status === "string" && VALID_STATUSES.has(raw.status)
       ? raw.status
       : "guidance";
 
-  const answer =
+  let answer =
     typeof raw?.answer === "string" && raw.answer.trim().length > 0
       ? raw.answer.trim()
       : language === "te-IN"
       ? "అధికారిక సూచనల ఆధారంగా వివరాలు క్రింద ఇవ్వబడ్డాయి."
       : "Here is what the verified official instructions say.";
 
-  const steps = Array.isArray(raw?.steps)
+  let steps = Array.isArray(raw?.steps)
     ? raw.steps
         .filter((s) => typeof s === "string" && s.trim().length > 0)
         .map((s) => s.trim())
@@ -42,14 +49,21 @@ export function validateGuidanceOutput(raw, retrievedSources, language = "en-IN"
         .map((c) => c.trim())
     : [];
 
-  const defaultCaution = DEFAULT_CAUTION[language] || DEFAULT_CAUTION["en-IN"];
-  if (!cautions.some((c) => c.toLowerCase().includes("live") || c.includes("లైవ్"))) {
-    cautions.push(defaultCaution);
-  }
-
   // Strip any sourceId that was not actually retrieved
   const rawSourceIds = Array.isArray(raw?.sourceIds) ? raw.sourceIds : [];
   const verifiedSourceIds = [...new Set(rawSourceIds.filter((id) => validSourceIds.has(id)))];
+
+  // Zero-citation guard: never present un-cited guidance as verified official instructions
+  if (status === "guidance" && verifiedSourceIds.length === 0) {
+    status = "unsupported";
+    answer = NO_CITATION_FALLBACK[language] || NO_CITATION_FALLBACK["en-IN"];
+    steps = [];
+  }
+
+  const defaultCaution = DEFAULT_CAUTION[language] || DEFAULT_CAUTION["en-IN"];
+  if (!cautions.includes(defaultCaution)) {
+    cautions.push(defaultCaution);
+  }
 
   const followUpQuestion =
     typeof raw?.followUpQuestion === "string" && raw.followUpQuestion.trim().length > 0
@@ -113,6 +127,7 @@ Return ONLY valid JSON with:
       title: s.title,
       department: s.department,
       officialUrl: s.officialUrl,
+      sourceSection: s.sourceSection,
       verifiedAt: s.verifiedAt,
       content: s.content,
     })),
@@ -128,7 +143,6 @@ Return ONLY valid JSON with:
 
   const validated = validateGuidanceOutput(raw, sources, session.language);
 
-  // Map verified sourceIds back to official source objects
   const citedSources = sources
     .filter((s) => validated.sourceIds.includes(s.sourceId))
     .map((s) => ({
@@ -136,6 +150,7 @@ Return ONLY valid JSON with:
       title: s.title,
       department: s.department,
       officialUrl: s.officialUrl,
+      sourceSection: s.sourceSection,
       verifiedAt: s.verifiedAt,
     }));
 

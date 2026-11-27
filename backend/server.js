@@ -9,6 +9,7 @@ import assistantRoutes from "./routes/assistant.js";
 dotenv.config();
 
 const app = express();
+app.set("trust proxy", 1);
 const PORT = process.env.PORT || 5000;
 const SARVAM_API_KEY = (process.env.SARVAM_API_KEY || "").trim();
 
