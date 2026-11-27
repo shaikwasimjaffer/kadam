@@ -14,6 +14,9 @@ export const SourceCard: React.FC<SourceCardProps> = ({ source }) => {
       </div>
       <h4 className="source-title">{source.title}</h4>
       <p className="source-department">{source.department}</p>
+      {source.sourceSection && (
+        <p className="source-section-label">Section: {source.sourceSection}</p>
+      )}
       <a
         href={source.officialUrl}
         target="_blank"

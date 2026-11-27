@@ -152,8 +152,8 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         onError('No clear speech was detected. Please try recording again or type below.');
         return;
       }
+      setRecordingState('recorded');
       onTranscribed(data);
-      resetRecording();
     } catch (err: unknown) {
       const error = err as Error;
       setRecordingState('recorded');
@@ -219,6 +219,12 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         <div className="audio-preview-inline">
           <audio controls src={audioUrl} className="audio-player-compact" />
         </div>
+      )}
+
+      {recordingState === 'idle' && (
+        <p className="mic-consent-note">
+          Audio is recorded only when you press Speak and is processed in memory—never permanently stored.
+        </p>
       )}
 
       {recordingState === 'transcribing' && (

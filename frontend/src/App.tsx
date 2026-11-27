@@ -1,39 +1,42 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import './App.css';
 import {
+  ApiError,
   createAssistSession,
   fetchHealth,
   sendAssistTurn,
   type SessionFacts,
   type SttLanguageMode,
   type SupportedLanguage,
+  type SupportedServiceId,
   type TranscribeResponse,
 } from './services/api';
 import { LanguageSelector } from './components/LanguageSelector';
+import { ServiceSelector } from './components/ServiceSelector';
 import { VoiceRecorder } from './components/VoiceRecorder';
 import { TranscriptPreview } from './components/TranscriptPreview';
 import { ChatMessage, type ConversationItem } from './components/ChatMessage';
 
 const PROBLEM_STARTERS = [
   {
-    title: 'Application returned',
-    desc: 'Understand what needs correction',
-    prompt: 'My application was returned for correction, and I do not understand why.',
+    title: 'Scholarship (NSP) returned',
+    desc: 'Marked defective or returned for correction',
+    prompt: 'My National Scholarship Portal application was returned as defective, and I do not understand what to fix.',
   },
   {
-    title: 'Application rejected',
-    desc: 'Understand the rejection reason',
+    title: 'PAN discrepancy or status',
+    desc: 'Discrepancy letter or tracking confusion',
+    prompt: 'I received a PAN application discrepancy letter or need help checking status.',
+  },
+  {
+    title: 'Passport pending / PV',
+    desc: 'Police verification or RPO hold',
+    prompt: 'My Passport Seva application is pending after police verification. What should I do?',
+  },
+  {
+    title: 'Other application issue',
+    desc: 'Ask about rejection or documents',
     prompt: 'My government service application was rejected.',
-  },
-  {
-    title: 'Document issue',
-    desc: 'Understand mismatched or missing documents',
-    prompt: 'There is a document mismatch problem with my application.',
-  },
-  {
-    title: 'Application pending',
-    desc: 'Understand possible next steps',
-    prompt: 'My application has been pending for a long time. What can I check?',
   },
 ];
 
@@ -50,6 +53,7 @@ export const App: React.FC = () => {
 
   const [language, setLanguage] = useState<SupportedLanguage>('en-IN');
   const [sttMode, setSttMode] = useState<SttLanguageMode>('auto');
+  const [selectedService, setSelectedService] = useState<SupportedServiceId | null>(null);
 
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [caseState, setCaseState] = useState<string>('START');
@@ -79,6 +83,23 @@ export const App: React.FC = () => {
     return () => clearInterval(interval);
   }, []);
 
+  // Initialize initial session asynchronously (avoids synchronous setState inside effect)
+  useEffect(() => {
+    let active = true;
+    createAssistSession('en-IN')
+      .then((session) => {
+        if (!active) return;
+        setSessionId(session.sessionId);
+        setCaseState(session.state);
+      })
+      .catch(() => {
+        if (active) setSessionId(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const startFreshSession = useCallback(
     async (targetLang: SupportedLanguage = language) => {
       setErrorMessage(null);
@@ -99,12 +120,6 @@ export const App: React.FC = () => {
     [language]
   );
 
-  // Initialize first session on mount
-  useEffect(() => {
-    startFreshSession('en-IN');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const handleLanguageChange = (nextLang: SupportedLanguage) => {
     setLanguage(nextLang);
   };
@@ -112,7 +127,6 @@ export const App: React.FC = () => {
   const handleTranscribed = (res: TranscribeResponse) => {
     setErrorMessage(null);
 
-    // Preserve language continuity when Telugu is detected under auto mode
     if (sttMode === 'auto' && res.language_code === 'te-IN') {
       setLanguage('te-IN');
     } else if (sttMode === 'auto' && res.language_code === 'en-IN') {
@@ -151,7 +165,29 @@ export const App: React.FC = () => {
         setSessionId(activeSessionId);
       }
 
-      const response = await sendAssistTurn(activeSessionId, cleanMessage, language);
+      let response;
+      try {
+        response = await sendAssistTurn(
+          activeSessionId,
+          cleanMessage,
+          language,
+          selectedService
+        );
+      } catch (err) {
+        // Auto-recover transparently if backend restarted and session expired (404)
+        if (err instanceof ApiError && err.status === 404) {
+          const recreated = await createAssistSession(language);
+          setSessionId(recreated.sessionId);
+          response = await sendAssistTurn(
+            recreated.sessionId,
+            cleanMessage,
+            language,
+            selectedService
+          );
+        } else {
+          throw err;
+        }
+      }
 
       setCaseState(response.state);
       setFacts(response.facts);
@@ -201,7 +237,7 @@ export const App: React.FC = () => {
             <div>
               <h1 className="kadam-title">KADAM · CIVIC ASSISTANCE</h1>
               <p className="kadam-tagline">
-                Voice-first troubleshooting for Indian government service applications
+                Voice-first troubleshooting for NSP, PAN &amp; Passport Seva applications
               </p>
             </div>
           </div>
@@ -240,12 +276,18 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* 2. Language Controls */}
+      {/* 2. Language & Service Controls */}
       <LanguageSelector
         language={language}
         sttMode={sttMode}
         onLanguageChange={handleLanguageChange}
         onSttModeChange={setSttMode}
+        disabled={isSending}
+      />
+
+      <ServiceSelector
+        selectedService={selectedService}
+        onSelectService={setSelectedService}
         disabled={isSending}
       />
 
@@ -265,14 +307,15 @@ export const App: React.FC = () => {
             <div>
               <h2 className="welcome-heading">How can we help you today?</h2>
               <p className="welcome-subtext">
-                Explain your government application problem in your own words (English or Telugu),
-                or paste the wording from a return/rejection notice.
+                Speak or type your application issue in English or Telugu, or paste the wording
+                from a return or rejection notice.
               </p>
             </div>
 
             <div className="supported-services-note">
-              <strong>Verified active services:</strong> PAN Services · Passport Services ·
-              National Scholarship Portal (NSP). <em>Other services are honestly marked unsupported rather than guessed.</em>
+              <strong>Round 2 Scope (3 Services · 2 Languages):</strong> National Scholarship Portal
+              (NSP) · PAN Services · Passport Seva. <em>Kadam gives official source-grounded
+              guidance and never accesses live government portals.</em>
             </div>
 
             <div className="starter-grid">
@@ -292,7 +335,7 @@ export const App: React.FC = () => {
           </section>
         )}
 
-        {/* Extracted Facts / State Strip (once conversation starts) */}
+        {/* Extracted Facts / State Strip */}
         {messages.length > 0 && (
           <section className="case-status-bar" aria-label="Case progress">
             <div className="case-pills">
@@ -368,7 +411,7 @@ export const App: React.FC = () => {
               placeholder={
                 language === 'te-IN'
                   ? 'మీ దరఖాస్తు సమస్యను ఇక్కడ టైప్ చేయండి లేదా నోటీసు సందేశాన్ని పేస్ట్ చేయండి...'
-                  : 'Type your application problem or paste notice wording here...'
+                  : 'Example: "My scholarship application was returned for correction. What should I do?"'
               }
               disabled={isSending}
               maxLength={2000}

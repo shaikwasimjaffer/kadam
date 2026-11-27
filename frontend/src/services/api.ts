@@ -1,10 +1,26 @@
 export type SupportedLanguage = 'en-IN' | 'te-IN';
 export type SttLanguageMode = 'auto' | SupportedLanguage;
+export type SupportedServiceId = 'nsp' | 'pan' | 'passport';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export interface HealthResponse {
   status: string;
   timestamp: string;
   sarvamConfigured: boolean;
+}
+
+export interface ServiceCatalogItem {
+  id: SupportedServiceId;
+  name: string;
+  jurisdiction: string;
+  supportedIssues: string[];
 }
 
 export interface TranscribeResponse {
@@ -35,6 +51,7 @@ export interface SourceCitation {
   title: string;
   department: string;
   officialUrl: string;
+  sourceSection?: string;
   verifiedAt: string;
 }
 
@@ -66,7 +83,7 @@ export interface SpeakResponse {
 async function parseJsonOrThrow<T>(response: Response, fallbackMessage: string): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || data.message || fallbackMessage);
+    throw new ApiError(response.status, data.error || data.message || fallbackMessage);
   }
   return data as T;
 }
@@ -74,6 +91,15 @@ async function parseJsonOrThrow<T>(response: Response, fallbackMessage: string):
 export async function fetchHealth(): Promise<HealthResponse> {
   const response = await fetch('/api/health');
   return parseJsonOrThrow<HealthResponse>(response, 'Backend is unreachable.');
+}
+
+export async function fetchActiveServices(): Promise<ServiceCatalogItem[]> {
+  const response = await fetch('/api/assist/services');
+  const data = await parseJsonOrThrow<{ services: ServiceCatalogItem[] }>(
+    response,
+    'Could not load service catalog.'
+  );
+  return data.services || [];
 }
 
 export async function transcribeAudio(
@@ -116,12 +142,18 @@ export async function createAssistSession(
 export async function sendAssistTurn(
   sessionId: string,
   message: string,
-  language: SupportedLanguage
+  language: SupportedLanguage,
+  serviceId?: SupportedServiceId | null
 ): Promise<AssistTurnResponse> {
   const response = await fetch('/api/assist/turn', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionId, message, language }),
+    body: JSON.stringify({
+      sessionId,
+      message,
+      language,
+      ...(serviceId ? { serviceId } : {}),
+    }),
   });
 
   return parseJsonOrThrow<AssistTurnResponse>(
