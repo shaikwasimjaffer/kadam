@@ -15,6 +15,7 @@ export const App: React.FC = () => {
   >('idle');
 
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
+  const [sarvamConfigured, setSarvamConfigured] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [preferredLanguage, setPreferredLanguage] = useState<string>('auto');
 
@@ -41,7 +42,9 @@ export const App: React.FC = () => {
       try {
         const response = await fetch('/api/health');
         if (response.ok) {
+          const data = await response.json();
           setBackendOnline(true);
+          setSarvamConfigured(Boolean(data.sarvamConfigured));
         } else {
           setBackendOnline(false);
         }
@@ -227,7 +230,7 @@ export const App: React.FC = () => {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || 'Transcription failed');
+        throw new Error(data.error || data.message || 'Transcription failed');
       }
 
       setResult({
@@ -277,8 +280,10 @@ export const App: React.FC = () => {
             {backendOnline === null
               ? 'Checking backend...'
               : backendOnline
-              ? 'Backend Connected (Port 5000)'
-              : 'Backend Disconnected (Ensure npm run dev in backend is running)'}
+              ? sarvamConfigured
+                ? 'Backend Connected'
+                : 'Backend Connected · API key not set (transcription unavailable)'
+              : 'Backend Disconnected'}
           </span>
         </div>
       </header>

@@ -7,16 +7,21 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const SARVAM_API_KEY = process.env.SARVAM_API_KEY;
+const SARVAM_API_KEY = (process.env.SARVAM_API_KEY || "").trim();
 
 if (!SARVAM_API_KEY) {
-  console.warn("⚠️  WARNING: SARVAM_API_KEY is not set in backend/.env!");
+  console.warn("⚠️  SARVAM_API_KEY is not set. Server will start, but voice transcription is disabled until configured.");
 }
 
-// Enable CORS for frontend communication
+// Enable CORS for frontend communication (Vite dev & Docker Nginx)
 app.use(
   cors({
-    origin: ["http://localhost:5173", "http://127.0.0.1:5173"],
+    origin: [
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://localhost:8080",
+      "http://127.0.0.1:8080",
+    ],
     methods: ["GET", "POST"],
   })
 );
@@ -57,8 +62,10 @@ app.post("/api/voice/transcribe", upload.single("audio"), async (req, res) => {
     }
 
     if (!SARVAM_API_KEY) {
-      return res.status(500).json({
-        error: "Sarvam API key is not configured on the server.",
+      return res.status(503).json({
+        success: false,
+        error: "Sarvam API key is not configured. Voice transcription is unavailable.",
+        message: "Sarvam API key is not configured. Voice transcription is unavailable.",
       });
     }
 
@@ -143,10 +150,10 @@ app.post("/api/voice/transcribe", upload.single("audio"), async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, "0.0.0.0", () => {
   console.log(`===========================================`);
   console.log(`🚀 Kadam Backend Server is running!`);
-  console.log(`🔗 Local URL: http://localhost:${PORT}`);
+  console.log(`🔗 Listening on: http://0.0.0.0:${PORT}`);
   console.log(`🏥 Health Check: http://localhost:${PORT}/api/health`);
   console.log(`🎙️  Transcribe API: http://localhost:${PORT}/api/voice/transcribe`);
   console.log(`===========================================`);
