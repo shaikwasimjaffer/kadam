@@ -100,17 +100,24 @@ Kadam-/
 |   |   |-- App.css
 |   |   |-- index.css
 |   |   |-- main.tsx
+|   |-- Dockerfile
+|   |-- nginx.conf
+|   |-- .dockerignore
 |   |-- package.json
 |   |-- package-lock.json
 |   |-- vite.config.ts
 |
 |-- backend/
 |   |-- server.js
+|   |-- Dockerfile
+|   |-- .dockerignore
 |   |-- package.json
 |   |-- package-lock.json
 |   |-- .env.example
 |   |-- .env              # Local only (ignored by Git)
 |
+|-- docker-compose.yml
+|-- .env.example
 |-- .gitignore
 |-- README.md
 |-- SECURITY.md
@@ -118,9 +125,55 @@ Kadam-/
 
 ---
 
-## Getting Started
+## Run with Docker (Recommended)
 
-Follow these steps to run Kadam locally.
+Kadam can be launched using Docker Compose. You do not need to install Node.js or manually install project dependencies.
+
+### Prerequisites
+- **Docker Desktop** (Windows/macOS) or **Docker Engine with Docker Compose** (Linux).
+- A **Sarvam AI API key** only if you want to test live voice transcription.
+
+### 1. Clone the repository
+```powershell
+git clone https://github.com/shaikwasimjaffer/Kadam-.git
+cd Kadam-
+```
+
+### 2. Start Kadam
+```powershell
+docker compose up --build
+```
+
+### 3. Open the application
+Visit:
+- **http://localhost:8080**
+
+### API key configuration (Optional for startup)
+Kadam's main interface starts without a Sarvam API key. Voice transcription requires a valid Sarvam API key.
+
+To enable transcription, create a `.env` file in the repository root:
+```env
+SARVAM_API_KEY=your_sarvam_api_key
+```
+
+Then restart the application:
+```powershell
+docker compose down
+docker compose up --build
+```
+
+> Never commit your `.env` file or publish your API key.
+
+### Useful Docker Commands
+- **Stop Kadam:** `docker compose down`
+- **View application logs:** `docker compose logs`
+- **Rebuild after code changes:** `docker compose up --build`
+
+---
+
+## Local Development without Docker
+
+For contributors who want to modify the frontend and backend without Docker, follow the manual development instructions below.
 
 ### Prerequisites
 
