@@ -1,5 +1,6 @@
 import { Router } from "express";
 import multer from "multer";
+import { generateSpeech } from "../services/sarvamSpeech.js";
 
 const router = Router();
 
@@ -10,6 +11,31 @@ const upload = multer({
     fileSize: 15 * 1024 * 1024, // 15MB max
   },
 });
+
+// Lightweight per-IP rate limiting for voice endpoints
+const voiceRateBuckets = new Map();
+const VOICE_RATE_WINDOW_MS = 60 * 1000;
+const MAX_VOICE_REQUESTS_PER_WINDOW = 30;
+
+function checkVoiceRateLimit(req, res, next) {
+  const ip = req.ip || "unknown";
+  const now = Date.now();
+  const entry = voiceRateBuckets.get(ip);
+
+  if (!entry || now - entry.windowStart > VOICE_RATE_WINDOW_MS) {
+    voiceRateBuckets.set(ip, { windowStart: now, count: 1 });
+    return next();
+  }
+
+  if (entry.count >= MAX_VOICE_REQUESTS_PER_WINDOW) {
+    return res.status(429).json({
+      error: "Too many voice requests. Please wait a moment and try again.",
+    });
+  }
+
+  entry.count += 1;
+  return next();
+}
 
 const LANGUAGE_NAMES = {
   "te-IN": "Telugu (తెలుగు)",
@@ -29,7 +55,7 @@ const LANGUAGE_NAMES = {
  * POST /api/voice/transcribe
  * Receives recorded audio and forwards it securely to Sarvam Saaras v4.
  */
-router.post("/transcribe", upload.single("audio"), async (req, res) => {
+router.post("/transcribe", checkVoiceRateLimit, upload.single("audio"), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -104,6 +130,65 @@ router.post("/transcribe", upload.single("audio"), async (req, res) => {
     console.error("[Transcribe] Server error:", error.message);
     return res.status(500).json({
       error: "Internal server error while processing audio transcription.",
+    });
+  }
+});
+
+/**
+ * POST /api/voice/speak
+ * Converts response text into base64 MP3 speech via Sarvam Bulbul v4 Flash.
+ */
+router.post("/speak", checkVoiceRateLimit, async (req, res) => {
+  try {
+    const apiKey = (process.env.SARVAM_API_KEY || "").trim();
+    if (!apiKey) {
+      return res.status(503).json({
+        success: false,
+        error: "Sarvam API key is not configured. Speech synthesis is unavailable.",
+        message: "Sarvam API key is not configured. Speech synthesis is unavailable.",
+      });
+    }
+
+    const { text, language } = req.body || {};
+
+    if (typeof text !== "string" || text.trim().length === 0) {
+      return res.status(400).json({
+        error: "Text is required for speech synthesis.",
+      });
+    }
+
+    const cleanText = text.trim();
+    if (cleanText.length > 2500) {
+      return res.status(400).json({
+        error: "Text exceeds the 2,500-character limit for speech synthesis.",
+      });
+    }
+
+    const languageCode = language === "te-IN" ? "te-IN" : "en-IN";
+    const speaker =
+      languageCode === "te-IN"
+        ? (process.env.SARVAM_SPEAKER_TE || "kavitha_te_conversation").trim()
+        : (process.env.SARVAM_SPEAKER_EN || "simran_en_customer").trim();
+
+    console.log(`[Speak] Generating ${languageCode} speech (${cleanText.length} chars) with ${speaker}`);
+
+    const audioBase64 = await generateSpeech(cleanText, languageCode, speaker);
+
+    return res.json({
+      success: true,
+      audioBase64,
+      format: "mp3",
+      language: languageCode,
+    });
+  } catch (error) {
+    console.error("[Speak] Error:", error?.message || error);
+    if (error?.status === 429) {
+      return res.status(429).json({
+        error: "Speech service rate limit reached. Please try again shortly.",
+      });
+    }
+    return res.status(502).json({
+      error: error?.message || "Failed to generate speech audio.",
     });
   }
 });

@@ -40,9 +40,11 @@ export async function generateSpeech(text, languageCode, speaker) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(
+    const err = new Error(
       data?.error?.message || data?.message || `Sarvam TTS failed with status ${response.status}`
     );
+    err.status = response.status;
+    throw err;
   }
 
   if (!data?.audios?.[0]) {

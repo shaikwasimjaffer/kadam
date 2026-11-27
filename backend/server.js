@@ -56,6 +56,7 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`🔗 Listening on: http://0.0.0.0:${PORT}`);
   console.log(`🏥 Health Check: http://localhost:${PORT}/api/health`);
   console.log(`🎙️  Transcribe API: http://localhost:${PORT}/api/voice/transcribe`);
+  console.log(`🔊 Speak API: http://localhost:${PORT}/api/voice/speak`);
   console.log(`💬 Assist API: http://localhost:${PORT}/api/assist/sessions`);
   console.log("===========================================");
 });
