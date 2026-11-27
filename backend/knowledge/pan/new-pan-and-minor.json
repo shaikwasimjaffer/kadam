@@ -1,0 +1,14 @@
+{
+  "sourceId": "PAN-004",
+  "serviceId": "pan",
+  "jurisdiction": "central",
+  "topic": "New PAN application, minor applicants under 18, and Representative Assessee rules",
+  "issueTypes": ["procedure", "document_problem", "eligibility", "pending"],
+  "title": "New PAN Application (Form 49A) & Minor Applicant Representative Assessee Guidelines",
+  "department": "Income Tax Department / Protean (TIN-PAN)",
+  "officialUrl": "https://www.incometaxindia.gov.in/en/pan",
+  "sourceSection": "Form 49A Guidelines for Minors & Representative Assessee (Section 160)",
+  "publishedAt": null,
+  "verifiedAt": "2026-11-27",
+  "content": "For a new PAN application in India, individuals submit Form 49A through authorized portals (Protean TIN-PAN or UTIITSL) linked from incometaxindia.gov.in/en/pan. If the applicant is a minor (under 18 years of age), special Representative Assessee rules apply under Section 160 of the Income Tax Act: (1) Columns 1 to 13 must contain the minor's own personal details (Name, Date of Birth), and Column 14 (Representative Assessee) is mandatory and must list the full name and address of a parent or legal guardian without salutations like Shri/Smt/Kumari; (2) A minor cannot sign the application—the parent/guardian acting as Representative Assessee must sign the form/acknowledgment; (3) If Aadhaar is entered, enter the minor's Aadhaar number, not the parent's Aadhaar; (4) Documents required include Proof of Date of Birth of the minor (Birth Certificate, school certificate, or Aadhaar), Proof of Identity and Address for the minor (documents of a parent/guardian can also serve as POI/POA for the minor under Income Tax Rules), AND valid Proof of Identity and Address of the Representative Assessee (parent/guardian); (5) A minor's PAN card displays 'Minor' without a photo or signature—after turning 18, the holder must apply for 'Changes or Correction in PAN Data' to update their photo and signature."
+}

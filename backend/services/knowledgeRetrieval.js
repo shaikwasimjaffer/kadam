@@ -9,37 +9,47 @@ const CATALOG_PATH = join(KNOWLEDGE_DIR, "service-catalog.json");
 const STOP_WORDS = new Set([
   "a", "an", "the", "is", "are", "was", "were", "my", "i", "me", "to", "for",
   "of", "in", "on", "at", "and", "or", "with", "what", "how", "why", "do",
-  "does", "did", "can", "it", "this", "that", "from", "have", "has", "been"
+  "does", "did", "can", "it", "this", "that", "from", "have", "has", "been",
+  "about", "please", "tell", "help", "application", "government", "service"
 ]);
 
-/**
- * Load the service catalog from disk.
- * @returns {Array<{id: string, name: string, jurisdiction: string, supportedIssues: string[], status: string}>}
- */
+// Light synonym expansion for common citizen phrasing (not hardcoded answers, purely lexical recall)
+const SYNONYM_MAP = {
+  stuck: ["pending", "delay", "delayed", "institute", "police", "verification"],
+  arrived: ["pending", "dispatched", "received", "status"],
+  received: ["dispatched", "status", "pending", "undelivered"],
+  institute: ["ino", "nodal", "verification", "pending"],
+  college: ["institute", "ino", "bonafide", "nodal"],
+  school: ["institute", "ino", "bonafide", "nodal"],
+  minor: ["representative", "assessee", "parent", "guardian", "under", "49a"],
+  child: ["minor", "representative", "assessee", "parent", "guardian"],
+  young: ["minor", "representative", "assessee", "parent"],
+  kid: ["minor", "representative", "assessee", "parent"],
+  under18: ["minor", "representative", "assessee", "parent", "guardian"],
+  mistake: ["discrepancy", "error", "mismatch", "defective", "correction"],
+  wrong: ["discrepancy", "error", "mismatch", "defective", "correction"],
+  spelling: ["discrepancy", "mismatch", "correction", "name"],
+  blurred: ["illegible", "defective", "clear", "upload"],
+  unclear: ["illegible", "defective", "clear", "upload"],
+  coupon: ["utiitsl", "tracking", "status"],
+  acknowledgement: ["protean", "tracking", "status", "return"],
+  police: ["verification", "pvr", "sho", "rpo"],
+  complaint: ["grievance", "feedback", "srn", "helpline"],
+};
+
 export function getServiceCatalog() {
   return JSON.parse(readFileSync(CATALOG_PATH, "utf-8"));
 }
 
-/**
- * Return only active services that have verified official sources.
- */
 export function getActiveServices() {
   return getServiceCatalog().filter((service) => service.status === "active");
 }
 
-/**
- * Check whether a serviceId exists and is active in the catalog.
- * @param {string} serviceId
- * @returns {boolean}
- */
 export function isServiceActive(serviceId) {
   if (!serviceId) return false;
   return getActiveServices().some((service) => service.id === serviceId);
 }
 
-/**
- * Load all curated knowledge documents from service subdirectories (nsp/, pan/, passport/).
- */
 export function loadAllKnowledgeSources() {
   const docs = [];
   const entries = readdirSync(KNOWLEDGE_DIR);
@@ -62,37 +72,45 @@ export function loadAllKnowledgeSources() {
   return docs;
 }
 
-/**
- * Tokenize a query string into meaningful lowercase keywords.
- * @param {string} text
- * @returns {string[]}
- */
-function tokenize(text) {
+function tokenizeAndExpand(text) {
   if (!text || typeof text !== "string") return [];
-  return text
+  const rawTokens = text
     .toLowerCase()
+    .replace(/under\s+18/g, "under18 minor")
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
     .filter((word) => word.length > 2 && !STOP_WORDS.has(word));
+
+  const expanded = new Set(rawTokens);
+  for (const token of rawTokens) {
+    const synonyms = SYNONYM_MAP[token];
+    if (synonyms) {
+      for (const syn of synonyms) expanded.add(syn);
+    }
+  }
+  return [...expanded];
 }
 
 /**
- * Deterministically retrieve up to 3 verified official sources matching the request.
- * Returns [] if the service is inactive/unsupported or no matching sources exist.
- *
- * @param {{ serviceId?: string | null, jurisdiction?: string | null, issueType?: string | null, query?: string | null }} params
- * @returns {Array<Record<string, unknown>>}
+ * Dynamic multi-field weighted retrieval across verified official knowledge documents.
+ * Uses full conversation context (query, issueType, applicantAgeCategory, applicationType).
+ * Returns [] if the service is inactive/unsupported or no matching documents exist.
  */
-export function retrieveSources({ serviceId, jurisdiction, issueType, query } = {}) {
+export function retrieveSources({
+  serviceId,
+  jurisdiction,
+  issueType,
+  applicationType,
+  applicantAgeCategory,
+  query,
+} = {}) {
   if (!serviceId || !isServiceActive(serviceId)) {
     return [];
   }
 
   const serviceMeta = getActiveServices().find((s) => s.id === serviceId);
   const allSources = loadAllKnowledgeSources();
-  const queryTokens = tokenize(query);
 
-  // Filter strictly by active serviceId; only enforce jurisdiction for non-central services
   const serviceDocs = allSources.filter((source) => {
     if (source.serviceId !== serviceId) return false;
     if (
@@ -109,23 +127,46 @@ export function retrieveSources({ serviceId, jurisdiction, issueType, query } = 
     return [];
   }
 
-  // Prefer exact issueType matches, falling back to all docs in the active service if none tagged
-  const issueMatched =
-    issueType ? serviceDocs.filter((s) => s.issueTypes?.includes(issueType)) : serviceDocs;
-  const candidates = issueMatched.length > 0 ? issueMatched : serviceDocs;
+  const contextTokens = tokenizeAndExpand(
+    [query, applicationType, applicantAgeCategory].filter(Boolean).join(" ")
+  );
 
-  const scored = candidates.map((source) => {
-    let score = 1;
+  const scored = serviceDocs.map((source) => {
+    let score = 0.5; // base service match
     const titleLower = (source.title || "").toLowerCase();
-    const contentLower = (source.content || "").toLowerCase();
+    const topicLower = (source.topic || "").toLowerCase();
     const sectionLower = (source.sourceSection || "").toLowerCase();
+    const contentLower = (source.content || "").toLowerCase();
 
     if (issueType && source.issueTypes?.includes(issueType)) {
       score += 4;
     }
 
-    for (const token of queryTokens) {
+    // Strong contextual boost for minor PAN / representative assessee
+    if (
+      applicantAgeCategory === "minor" &&
+      (titleLower.includes("minor") || contentLower.includes("representative assessee"))
+    ) {
+      score += 8;
+    }
+
+    if (
+      applicationType === "new" &&
+      (titleLower.includes("new pan") || contentLower.includes("form 49a"))
+    ) {
+      score += 4;
+    }
+
+    if (
+      applicationType === "correction" &&
+      (titleLower.includes("correction") || titleLower.includes("discrepancy"))
+    ) {
+      score += 3;
+    }
+
+    for (const token of contextTokens) {
       if (titleLower.includes(token)) score += 3;
+      if (topicLower.includes(token)) score += 2.5;
       if (sectionLower.includes(token)) score += 2;
       if (contentLower.includes(token)) score += 1;
     }
