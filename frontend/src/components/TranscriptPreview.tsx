@@ -1,4 +1,5 @@
 import React from 'react';
+import type { UIStrings } from '../i18n';
 
 interface TranscriptPreviewProps {
   transcript: string;
@@ -6,6 +7,7 @@ interface TranscriptPreviewProps {
   languageCode: string;
   languageProbability: number;
   disabled?: boolean;
+  strings: UIStrings;
   onChange: (updatedText: string) => void;
   onConfirmSend: () => void;
   onDiscard: () => void;
@@ -15,61 +17,57 @@ export const TranscriptPreview: React.FC<TranscriptPreviewProps> = ({
   transcript,
   detectedLanguage,
   languageCode,
-  languageProbability,
   disabled = false,
+  strings,
   onChange,
   onConfirmSend,
   onDiscard,
 }) => {
   return (
-    <div className="transcript-review-card">
-      <div className="transcript-review-header">
-        <div>
-          <span className="review-title">Review &amp; Confirm Transcript</span>
-          <p className="review-subtitle">
-            Please verify or edit your spoken words before sending to Kadam.
-          </p>
+    <div className="transcript-confirm-card" role="region" aria-label="Confirm spoken message">
+      <div className="transcript-confirm-header">
+        <div className="transcript-titles">
+          <h3 className="transcript-title">{strings.reviewTranscriptTitle}</h3>
+          <p className="transcript-subtitle">{strings.reviewTranscriptSubtitle}</p>
         </div>
-        <div className="meta-badges">
-          <span className="badge-lang">
-            {detectedLanguage} ({languageCode})
-          </span>
-          {typeof languageProbability === 'number' && (
-            <span
-              className="badge-confidence"
-              title="Provider-reported language detection probability (not a word accuracy score)"
-            >
-              Language probability: {(languageProbability * 100).toFixed(1)}%
-            </span>
-          )}
-        </div>
+        <span className="transcript-lang-badge">
+          {detectedLanguage ||
+            (languageCode === 'hi-IN'
+              ? 'Hindi'
+              : languageCode === 'te-IN'
+              ? 'Telugu'
+              : 'English')}
+        </span>
       </div>
 
+      <label htmlFor="transcript-input" className="visually-hidden">
+        Edit transcribed message
+      </label>
       <textarea
-        className="transcript-edit-box"
+        id="transcript-input"
+        className="transcript-edit-area"
         rows={3}
         value={transcript}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
-        aria-label="Edit transcribed message"
       />
 
-      <div className="transcript-review-actions">
+      <div className="transcript-actions-bar">
         <button
           type="button"
-          className="btn btn-secondary"
+          className="btn-transcript-discard"
           onClick={onDiscard}
           disabled={disabled}
         >
-          Discard
+          {strings.discard}
         </button>
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn-transcript-confirm"
           onClick={onConfirmSend}
           disabled={disabled || transcript.trim().length === 0}
         >
-          Confirm &amp; Send to Kadam →
+          {strings.confirmAndSend}
         </button>
       </div>
     </div>

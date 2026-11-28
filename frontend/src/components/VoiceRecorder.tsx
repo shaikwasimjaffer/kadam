@@ -1,26 +1,35 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { transcribeAudio, type SttLanguageMode, type TranscribeResponse } from '../services/api';
+import type { UIStrings } from '../i18n';
 
 interface VoiceRecorderProps {
-  sttMode: SttLanguageMode;
+  sttMode?: SttLanguageMode;
   disabled?: boolean;
   onTranscribed: (result: TranscribeResponse) => void;
   onError: (message: string) => void;
+  strings: UIStrings;
+  compact?: boolean;
 }
 
-const MAX_RECORDING_SECONDS = 25;
+const MAX_RECORDING_SECONDS = 120;
+
+function formatDuration(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
 
 export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
-  sttMode,
+  sttMode = 'auto',
   disabled = false,
   onTranscribed,
   onError,
+  strings,
+  compact = false,
 }) => {
   const [recordingState, setRecordingState] = useState<
-    'idle' | 'recording' | 'recorded' | 'transcribing'
-  >('idle');
-  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+    'ready' | 'recording' | 'processing'
+  >('ready');
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -31,30 +40,21 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
-      if (audioUrl) URL.revokeObjectURL(audioUrl);
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
     };
-  }, [audioUrl]);
+  }, []);
 
-  const stopRecording = () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
+  const stopTracks = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
     }
   };
 
-  const startRecording = async () => {
+  const handleStart = async () => {
     onError('');
-    setAudioBlob(null);
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
-      setAudioUrl(null);
-    }
     audioChunksRef.current = [];
     setRecordingSeconds(0);
 
@@ -82,7 +82,6 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         stream,
         selectedMimeType ? { mimeType: selectedMimeType } : undefined
       );
-
       mediaRecorderRef.current = mediaRecorder;
 
       mediaRecorder.ondataavailable = (event) => {
@@ -91,146 +90,167 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         }
       };
 
-      mediaRecorder.onstop = () => {
+      mediaRecorder.onstop = async () => {
+        stopTracks();
         const recordedBlob = new Blob(audioChunksRef.current, {
           type: mediaRecorder.mimeType || 'audio/webm',
         });
-        setAudioBlob(recordedBlob);
-        setAudioUrl(URL.createObjectURL(recordedBlob));
-        setRecordingState('recorded');
 
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach((track) => track.stop());
-          streamRef.current = null;
+        if (recordedBlob.size < 1000) {
+          setRecordingState('ready');
+          onError(strings.noSpeechDetected);
+          return;
+        }
+
+        // Auto-transcribe upon completing speech
+        setRecordingState('processing');
+        try {
+          const res = await transcribeAudio(recordedBlob, sttMode);
+          if (!res.transcript || res.transcript.trim().length === 0) {
+            setRecordingState('ready');
+            onError(strings.noSpeechDetected);
+            return;
+          }
+          setRecordingState('ready');
+          onTranscribed(res);
+        } catch (transcribeErr: unknown) {
+          setRecordingState('ready');
+          const err = transcribeErr as Error;
+          onError(err.message || strings.genericError);
         }
       };
 
       mediaRecorder.start(250);
       setRecordingState('recording');
 
-      let seconds = 0;
+      let secs = 0;
       timerRef.current = window.setInterval(() => {
-        seconds += 1;
-        setRecordingSeconds(seconds);
-        if (seconds >= MAX_RECORDING_SECONDS) {
-          stopRecording();
+        secs += 1;
+        setRecordingSeconds(secs);
+        if (secs >= MAX_RECORDING_SECONDS) {
+          handleStop();
         }
       }, 1000);
     } catch (err: unknown) {
+      setRecordingState('ready');
       const error = err as Error;
-      setRecordingState('idle');
       if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-        onError('Microphone permission denied. Please allow microphone access to record.');
+        onError(strings.micPermissionDenied);
       } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
-        onError('No microphone detected. Please connect a microphone or type your message below.');
+        onError(strings.noMicDetected);
       } else {
-        onError(`Could not start recording: ${error.message}`);
+        onError(error.message || strings.genericError);
       }
     }
   };
 
-  const resetRecording = () => {
-    stopRecording();
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
-      setAudioUrl(null);
+  const handleStop = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
     }
-    setAudioBlob(null);
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+  };
+
+  const handleCancel = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    audioChunksRef.current = [];
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.stop();
+    }
+    stopTracks();
     setRecordingSeconds(0);
-    setRecordingState('idle');
-  };
-
-  const handleTranscribe = async () => {
-    if (!audioBlob) return;
-    setRecordingState('transcribing');
-    onError('');
-
-    try {
-      const data = await transcribeAudio(audioBlob, sttMode);
-      if (!data.transcript || data.transcript.trim().length === 0) {
-        setRecordingState('recorded');
-        onError('No clear speech was detected. Please try recording again or type below.');
-        return;
-      }
-      setRecordingState('recorded');
-      onTranscribed(data);
-    } catch (err: unknown) {
-      const error = err as Error;
-      setRecordingState('recorded');
-      onError(error.message || 'Voice transcription failed.');
-    }
+    setRecordingState('ready');
   };
 
   return (
-    <div className={`recorder-box ${recordingState === 'recording' ? 'recording-active' : ''}`}>
-      <div className="recorder-controls">
-        {recordingState !== 'recording' ? (
+    <div className={`voice-action-container ${recordingState} ${compact ? 'compact' : ''}`}>
+      {recordingState === 'ready' && !compact && (
+        <div className="voice-ready-block">
           <button
             type="button"
-            className="btn btn-record"
-            onClick={startRecording}
-            disabled={disabled || recordingState === 'transcribing'}
+            className="btn-voice-hero"
+            onClick={handleStart}
+            disabled={disabled}
+            aria-label={strings.tapToSpeak}
           >
-            <span>🎙️</span>
-            <span>{audioBlob ? 'Record Again' : 'Speak Problem (Max 25s)'}</span>
-          </button>
-        ) : (
-          <button type="button" className="btn btn-stop" onClick={stopRecording}>
-            <span>⏹️</span>
-            <span>
-              Stop (0:{recordingSeconds < 10 ? `0${recordingSeconds}` : recordingSeconds} / 0:
-              {MAX_RECORDING_SECONDS})
+            <span className="mic-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="23"/>
+                <line x1="8" y1="23" x2="16" y2="23"/>
+              </svg>
             </span>
+            <span className="btn-voice-label">{strings.tapToSpeak}</span>
           </button>
-        )}
+          <p className="voice-prompt-text">{strings.speakPrompt}</p>
+        </div>
+      )}
 
-        {recordingState === 'recorded' && (
-          <>
-            <button
-              type="button"
-              className="btn btn-transcribe"
-              onClick={handleTranscribe}
-              disabled={disabled}
-            >
-              <span>⚡</span>
-              <span>Transcribe Voice</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={resetRecording}
-              disabled={disabled}
-            >
-              <span>✕</span>
-              <span>Clear</span>
-            </button>
-          </>
-        )}
-      </div>
+      {recordingState === 'ready' && compact && (
+        <div className="voice-compact-block">
+          <button
+            type="button"
+            className="btn-voice-compact"
+            onClick={handleStart}
+            disabled={disabled}
+            aria-label={strings.tapToSpeak}
+            title={strings.tapToSpeak}
+          >
+            <span className="mic-icon-compact" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="23"/>
+                <line x1="8" y1="23" x2="16" y2="23"/>
+              </svg>
+            </span>
+            <span className="voice-compact-label">{strings.tapToSpeak}</span>
+          </button>
+        </div>
+      )}
 
       {recordingState === 'recording' && (
-        <div className="recording-live-status">
-          <span className="pulsing-rec-dot"></span>
-          <span>Listening... speak clearly in English or Telugu</span>
+        <div className={`voice-recording-card ${compact ? 'compact' : ''}`} role="status" aria-live="assertive">
+          <div className="recording-indicator-row">
+            <span className="listening-pulse" aria-hidden="true"></span>
+            <span className="listening-label">{strings.listening}</span>
+            <span className="recording-duration">{formatDuration(recordingSeconds)}</span>
+          </div>
+
+          <div className="recording-actions-row">
+            <button
+              type="button"
+              className="btn-recording-stop"
+              onClick={handleStop}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="2" />
+              </svg>
+              <span>{strings.stopRecording}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-recording-cancel"
+              onClick={handleCancel}
+            >
+              {strings.cancelRecording}
+            </button>
+          </div>
         </div>
       )}
 
-      {audioUrl && recordingState === 'recorded' && (
-        <div className="audio-preview-inline">
-          <audio controls src={audioUrl} className="audio-player-compact" />
-        </div>
-      )}
-
-      {recordingState === 'idle' && (
-        <p className="mic-consent-note">
-          Audio is recorded only when you press Speak and is processed in memory—never permanently stored.
-        </p>
-      )}
-
-      {recordingState === 'transcribing' && (
-        <div className="loading-inline">
-          <span className="spinner-sm"></span>
-          <span>Transcribing with Sarvam Saaras v4...</span>
+      {recordingState === 'processing' && (
+        <div className={`voice-processing-card ${compact ? 'compact' : ''}`} role="status" aria-live="polite">
+          <span className="civic-spinner-sm" aria-hidden="true"></span>
+          <span className="processing-text">{strings.transcribing}</span>
         </div>
       )}
     </div>

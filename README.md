@@ -4,22 +4,53 @@
 
 Kadam is a voice-first civic assistance prototype built to help Indian citizens understand and troubleshoot problems with government service applications.
 
-Users can speak in **Indian English (`en-IN`)** or **Telugu (`te-IN`)** (or type/paste notice wording), review and edit the speech-to-text transcript, answer Kadam's clarifying follow-up questions, inspect verified official department instructions and links, and listen to the response read aloud.
+---
 
-> **Current scope:** The working prototype provides end-to-end voice input (`Saaras v4`), controlled multi-turn troubleshooting (`Sarvam 105B Conversations`), deterministic official-source retrieval for **PAN Services**, **Passport Services**, and the **National Scholarship Portal (NSP)**, and on-demand speech playback (`Bulbul v4 Flash`). Kadam does **not** connect to government databases, check live application status, or submit applications on behalf of citizens.
+## Product Overview
+
+Navigating government portals and application rejection notices can be difficult, confusing, and full of bureaucratic jargon. Kadam provides an accessible, conversational voice interface designed for Indian citizens.
+
+Citizens can speak naturally in **Indian English (`en-IN`)**, **Telugu (`te-IN`)**, or **Hindi (`hi-IN`)** (or type and paste official notice wording). Kadam transcribes the speech, allows citizens to review and edit the transcript for accuracy, asks clarifying follow-up questions when necessary, and delivers grounded guidance citing verified official department sources—with the option to listen to the explanation read aloud.
 
 ---
 
 ## Current Features
 
-- **Browser voice recording & preview:** Records up to 25 seconds via `MediaRecorder` with inline playback before sending.
-- **Speech-to-text (`saaras:v4`):** Supports automatic language detection or explicit selection of Indian English (`en-IN`) and Telugu (`te-IN`), showing provider-reported language detection probability.
+- **Browser voice recording & preview:** High-fidelity voice capture via `MediaRecorder` with live recording timer and inline playback before sending.
+- **Speech-to-text (`saaras:v4`):** Supports automatic language detection or explicit selection of Indian English (`en-IN`), Telugu (`te-IN`), and Hindi (`hi-IN`), displaying provider-reported language detection probability.
 - **Editable transcript confirmation:** Citizens review and correct the transcribed message before submitting it to the conversation engine.
 - **Controlled intake & follow-up (`sarvam-105b-conversations`):** Identifies the government service and problem category, asking one clarifying question at a time when details are missing.
-- **Verified knowledge base:** Deterministic retrieval over curated official instructions (`PAN-001`, `PAN-002`, `PASS-001`, `PASS-002`, `NSP-001`, `NSP-002`) with clickable source links and verified dates.
-- **Honest unsupported handling:** Refuses to invent guidance for unverified/planned services (such as state income/caste certificates) or live application-status requests.
-- **On-demand voice playback (`bulbul:v4-flash`):** Reads Kadam's guidance or follow-up questions aloud in English or Telugu when requested (`POST /api/voice/speak`), caching audio client-side to avoid duplicate calls.
+- **Verified knowledge base:** Deterministic retrieval over curated official instructions with clickable source links and verified check dates.
+- **Honest unsupported handling:** Refuses to invent guidance for unverified or unsupported services outside its verified scope, or for live application-status requests.
+- **On-demand voice playback (`bulbul:v4-flash`):** Reads Kadam's guidance or follow-up questions aloud in English, Telugu, or Hindi on demand, caching audio client-side to prevent duplicate calls.
 - **Docker Compose & no-key startup:** Launches on port `8080` with one command and starts cleanly even when `SARVAM_API_KEY` is omitted (AI/voice endpoints return HTTP `503` gracefully).
+
+---
+
+## Current Prototype Scope
+
+The working prototype is focused on three high-volume citizen services:
+
+1. **National Scholarship Portal (NSP):**
+   - Application status clarification (institute verification delays, state/ministry approval stages).
+   - Defective application resolution and correction procedures.
+   - Rejection causes and official grievance escalation pathways.
+2. **PAN Card Services:**
+   - Application status interpretation (NSDL/Protean and UTIITSL).
+   - Identity, name, and address mismatch resolution.
+   - Correction and reissue procedures (Form 49A / 49AA).
+   - Form 49A Minor and Representative Assessee guidelines.
+3. **Passport Seva:**
+   - Passport application stage interpretation.
+   - Police verification requirements and status stages.
+   - Appointment requirements, document checklists, and Regional Passport Office (RPO) grievance procedures.
+
+### Operational Boundaries & Non-Goals
+
+- **No live portal tracking:** Kadam does not connect to live government databases or query real-time application status by tracking number.
+- **No live transaction submissions:** Kadam does not submit, edit, or modify government applications on behalf of citizens.
+- **Strict PII protection:** Kadam rejects and warns against submitting sensitive credentials (such as Aadhaar numbers, OTPs, or banking passwords).
+- **No speculative answers:** Requests outside the three supported services or lacking verified evidence are explicitly and honestly declined.
 
 ---
 
@@ -38,9 +69,9 @@ Users can speak in **Indian English (`en-IN`)** or **Telugu (`te-IN`)** (or type
 
 ---
 
-## Application Architecture
+## Production Architecture (Docker Compose)
 
-### Production architecture (Docker Compose)
+Kadam runs as a containerized multi-tier application orchestrated by Docker Compose:
 
 ```text
                         CITIZEN (Browser · port 8080)
@@ -62,17 +93,12 @@ Users can speak in **Indian English (`en-IN`)** or **Telugu (`te-IN`)** (or type
                  (Official JSON KB)     (Intake & Grounded Steps)
 ```
 
-### Local development architecture
-
-During local development without Docker, the Vite dev server (`localhost:5173`) proxies `/api` requests to the Express backend (`localhost:5000`).
-
 ---
 
 ## Project Structure
 
 ```text
-Kadam-/
-|
+kadam/
 |-- frontend/
 |   |-- src/
 |   |   |-- components/        # LanguageSelector, ServiceSelector, VoiceRecorder, TranscriptPreview,
@@ -86,7 +112,6 @@ Kadam-/
 |   |-- nginx.conf
 |   |-- .dockerignore
 |   |-- package.json
-|   |-- package-lock.json
 |   |-- vite.config.ts
 |
 |-- backend/
@@ -99,13 +124,12 @@ Kadam-/
 |   |-- routes/                # health.js, voice.js, assistant.js
 |   |-- services/              # sarvamChat.js, sarvamSpeech.js, knowledgeRetrieval.js
 |   |-- tests/
-|   |   |-- unit.test.mjs      # Offline unit tests (npm test)
+|   |   |-- unit.test.mjs      # Offline unit tests
 |   |   |-- evaluate25.mjs     # 25-case live evaluation suite
 |   |-- server.js
 |   |-- Dockerfile
 |   |-- .dockerignore
 |   |-- package.json
-|   |-- package-lock.json
 |   |-- .env.example
 |
 |-- .env.example
@@ -121,105 +145,97 @@ Kadam-/
 
 ---
 
-# Run with Docker (Recommended)
+## Run Kadam with Docker
 
-Kadam is packaged with Docker Compose so developers and hackathon judges can launch the complete application with one command.
+Docker Compose is the primary and recommended method to run Kadam. Both the frontend and backend are containerized, with Nginx reverse-proxying API traffic to the Express backend.
 
-## Prerequisites
-- Docker Desktop (Windows/macOS) or Docker Engine with Docker Compose (Linux).
-- A **Sarvam AI API key** only if you want live transcription, AI guidance, and voice playback.
+### Prerequisites
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows / macOS) or Docker Engine with Docker Compose (Linux).
+- A **Sarvam AI API key** for voice transcription, conversational AI guidance, and voice playback. (Startup without an API key is supported for health checking; voice/AI endpoints gracefully return HTTP `503`).
 
 ### 1. Clone the repository
 ```powershell
-git clone https://github.com/shaikwasimjaffer/Kadam-.git
-cd Kadam-
+git clone https://github.com/shaikwasimjaffer/kadam.git
+cd kadam
 ```
 
-### 2. Start Kadam
-```powershell
-docker compose up --build
-```
-Visit **[http://localhost:8080](http://localhost:8080)**.
-
-### 3. Enable Sarvam AI features (Optional for startup)
-Create a root `.env` file:
+### 2. Environment configuration
+Create a root `.env` file from the example template:
 ```powershell
 Copy-Item .env.example .env
 ```
-Set your key in `.env`:
+*(On Linux or macOS, use `cp .env.example .env`)*
+
+Configure your Sarvam API credentials in `.env`:
 ```env
-SARVAM_API_KEY=your_sarvam_api_key
+SARVAM_API_KEY=your_sarvam_api_key_here
 SARVAM_SPEAKER_EN=simran_en_customer
 SARVAM_SPEAKER_TE=kavitha_te_conversation
+SARVAM_SPEAKER_HI=simran_hi_assistant
+MAX_SESSION_TURNS=50
 ```
-Restart Kadam:
+
+### 3. Start with Docker Compose
+Build and start the application containers:
 ```powershell
-docker compose down
+docker compose up --build
+```
+To run in the background (detached mode):
+```powershell
 docker compose up --build -d
 ```
 
-- **View logs:** `docker compose logs -f`
-- **Stop Kadam:** `docker compose down`
+### 4. Open the application
+Once the containers are running and healthy, open your browser and navigate to:
+**[http://localhost:8080](http://localhost:8080)**
+
+### 5. Viewing logs
+To view real-time container output and API logs:
+```powershell
+docker compose logs -f
+```
+
+### 6. Stopping containers
+To stop and remove Kadam containers:
+```powershell
+docker compose down
+```
 
 ---
 
-# Local Development without Docker
+## Supported Services and Languages
 
-1. **Backend (`localhost:5000`):**
-   ```powershell
-   cd backend
-   npm ci
-   Copy-Item .env.example .env
-   # Add SARVAM_API_KEY in backend/.env
-   npm run dev
-   ```
-2. **Frontend (`localhost:5173`):**
-   ```powershell
-   cd frontend
-   npm ci
-   npm run dev
-   ```
+### Supported Services
 
----
+| Service | Jurisdiction | Status | Curated Official Evidence |
+| --- | --- | --- | --- |
+| National Scholarship Portal (`nsp`) | Central | Active | Verified official guidelines (`scholarships.gov.in`) |
+| PAN Card Services (`pan`) | Central | Active | Verified official guidelines (`incometaxindia.gov.in`, `proteantech.in`) |
+| Passport Seva (`passport`) | Central | Active | Verified official guidelines (`passportindia.gov.in`) |
 
-## Backend API Reference
+Any queries regarding unverified services or requests outside these three domains are safely routed to unsupported handling without generating ungrounded advice.
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| `GET` | `/api/health` | Backend availability and `sarvamConfigured` flag |
-| `GET` | `/api/assist/services` | Lists active verified services from catalog |
-| `POST` | `/api/voice/transcribe` | Transcribes audio (`multipart/form-data`, max 15 MB) via `saaras:v4` |
-| `POST` | `/api/voice/speak` | Synthesizes MP3 audio (max 2,500 chars) via `bulbul:v4-flash` |
-| `POST` | `/api/assist/sessions` | Starts an in-memory conversation session |
-| `POST` | `/api/assist/turn` | Runs intake, retrieval, and grounded guidance via `sarvam-105b-conversations` |
+### Supported Languages
+
+Kadam supports three languages across its entire voice-first interaction pipeline:
+
+| Language | Code | Speech-to-Text (`saaras:v4`) | Conversational Reasoning (`sarvam-105b-conversations`) | Text-to-Speech (`bulbul:v4-flash`) |
+| --- | --- | --- | --- | --- |
+| Indian English | `en-IN` | Supported (Auto / Explicit) | Grounded English responses | Supported (`simran_en_customer`) |
+| Telugu | `te-IN` | Supported (Auto / Explicit) | Native Telugu script (తెలుగు) | Supported (`kavitha_te_conversation`) |
+| Hindi | `hi-IN` | Supported (Auto / Explicit) | Native Devanagari script (हिन्दी) | Supported (`simran_hi_assistant`) |
+
+- **Bilingual & Code-Mixing:** The pipeline accommodates mixed-language queries (e.g., English terms within Hindi or Telugu sentences).
+- **Client-Side Audio Caching:** Synthesized speech is cached in-session on the client to optimize latency and minimize unnecessary TTS requests.
 
 ---
 
-## Supported Services & Languages
+## Privacy and Limitations
 
-| Service | Jurisdiction | Status |
-| --- | --- | --- |
-| PAN Services (`pan`) | Central | Active (verified sources) |
-| Passport Services (`passport`) | Central | Active (verified sources) |
-| National Scholarship Portal (`nsp`) | Central | Active (verified sources) |
-| Income & Caste Certificates | State | Planned (honestly marked unsupported) |
-
-Supported application languages: **Indian English (`en-IN`)** and **Telugu (`te-IN`)**.
-
----
-
-## Quality Audit & Evaluation
-
-- Product & security audit: [`KADAM_PRODUCT_AUDIT.md`](KADAM_PRODUCT_AUDIT.md)
-- 25-case evaluation results: [`KADAM_TEST_RESULTS.md`](KADAM_TEST_RESULTS.md)
-
----
-
-## Privacy & Limitations
-
-- API keys stay on the backend; audio is processed in memory without permanent storage.
-- Do not enter Aadhaar numbers, OTPs, bank credentials, or passwords.
-- Kadam is an independent prototype and is not affiliated with any government authority.
+- **API key security:** API keys remain strictly on the backend server and are never exposed to browser client assets.
+- **Ephemeral audio processing:** Audio recordings are streamed into in-memory buffers for transcription and are not permanently stored on disk.
+- **Sensitive data policy:** Citizens must never enter or share Aadhaar numbers, OTPs, bank account credentials, or passwords. Kadam incorporates guardrails that detect and reject sensitive credential sharing.
+- **Independent prototype disclaimer:** Kadam is an independent civic assistance prototype created for demonstration and educational purposes. It is not affiliated with, endorsed by, or an official product of any government ministry or department.
 
 ---
 

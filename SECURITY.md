@@ -6,9 +6,7 @@ If you discover a security issue in Kadam, please report it privately to the pro
 
 ## Security Practices
 
-- **API Key Management:** API keys are supplied through environment variables and never bundled into frontend assets or client code.
-  - **Docker Compose:** Keys are passed to the backend container via a root `.env` file (`SARVAM_API_KEY=...`).
-  - **Local Development:** Keys are read by Node.js from `backend/.env`.
+- **API Key Management:** API keys are supplied through environment variables and never bundled into frontend assets or client code. In Docker Compose, keys are securely passed to the backend container via a root `.env` file (`SARVAM_API_KEY=...`).
 - **Git Protection:** All `.env` and `.env.*` files (except public `.env.example` templates) are strictly excluded from version control via `.gitignore`.
 - **Audio Privacy:** Audio recordings are processed using in-memory buffers for transcription; no private voice recordings or citizen audio files are committed to the repository.
 - **Sensitive Data:** Demonstrations must avoid real Aadhaar numbers, OTPs, passwords, banking information, or sensitive citizen identifiers.

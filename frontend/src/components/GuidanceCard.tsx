@@ -1,5 +1,6 @@
 import React from 'react';
 import type { GuidancePayload, SourceCitation, SupportedLanguage } from '../services/api';
+import type { UIStrings } from '../i18n';
 import { SourceCard } from './SourceCard';
 import { AudioPlayer } from './AudioPlayer';
 
@@ -7,91 +8,104 @@ interface GuidanceCardProps {
   guidance: GuidancePayload;
   sources: SourceCitation[];
   language: SupportedLanguage;
+  strings: UIStrings;
 }
 
 export const GuidanceCard: React.FC<GuidanceCardProps> = ({
   guidance,
   sources,
   language,
+  strings,
 }) => {
+  // Construct spoken text for audio playback
   const spokenText = [
     guidance.answer,
     ...(guidance.officialFacts || []),
     ...guidance.steps.map((step, idx) => `${idx + 1}. ${step}`),
+    ...(guidance.cautions || []),
     guidance.followUpQuestion || '',
   ]
     .filter(Boolean)
     .join(' ');
 
+  // Organize checks: combine officialFacts and cautions if present
+  const checkItems = [
+    ...(guidance.officialFacts || []),
+    ...(guidance.cautions || []),
+  ];
+
   return (
-    <div className={`guidance-card status-${guidance.status}`}>
-      <div className="guidance-card-top">
-        <span className="guidance-badge">
+    <article className="guidance-document" aria-label="Official guidance">
+      {/* Top Header with Listen Action */}
+      <div className="guidance-top-row">
+        <span className="desk-guidance-badge">
           {guidance.status === 'unsupported'
-            ? 'Limitation / Unsupported'
+            ? 'Note / Scope Notice'
             : guidance.status === 'needs_clarification'
-            ? 'Clarification Needed'
-            : 'Official Source Guidance'}
+            ? 'Information Needed'
+            : 'Verified Guidance'}
         </span>
-        <AudioPlayer text={spokenText} language={language} />
+        <AudioPlayer text={spokenText} language={language} strings={strings} />
       </div>
 
-      <p className="guidance-answer">{guidance.answer}</p>
+      {/* Section 1: What this means */}
+      {guidance.answer && (
+        <section className="guidance-section-block">
+          <h4 className="section-title">{strings.whatThisMeans}</h4>
+          <p className="guidance-explanation-text">{guidance.answer}</p>
+        </section>
+      )}
 
-      {guidance.officialFacts && guidance.officialFacts.length > 0 && (
-        <div className="official-facts-box">
-          <h4 className="official-facts-heading">Verified Official Facts</h4>
-          <ul className="official-facts-list">
-            {guidance.officialFacts.map((fact, index) => (
-              <li key={index}>{fact}</li>
+      {/* Section 2: What you should check */}
+      {checkItems.length > 0 && (
+        <section className="guidance-section-block">
+          <h4 className="section-title">{strings.whatYouShouldCheck}</h4>
+          <ul className="guidance-checklist">
+            {checkItems.map((item, index) => (
+              <li key={index} className="checklist-item">
+                <span className="check-bullet" aria-hidden="true">•</span>
+                <span className="check-content">{item}</span>
+              </li>
             ))}
           </ul>
-        </div>
+        </section>
       )}
 
-      {guidance.steps.length > 0 && (
-        <div className="guidance-section">
-          <h4 className="guidance-subheading">Recommended Next Steps</h4>
-          <ol className="guidance-steps-list">
-            {guidance.steps.map((step, index) => (
-              <li key={index}>{step}</li>
-            ))}
-          </ol>
-        </div>
+      {/* Section 3: Your next step */}
+      {(guidance.steps.length > 0 || guidance.followUpQuestion) && (
+        <section className="guidance-section-block">
+          <h4 className="section-title">{strings.yourNextStep}</h4>
+          {guidance.steps.length > 0 && (
+            <ol className="guidance-step-list">
+              {guidance.steps.map((step, index) => (
+                <li key={index} className="step-item">
+                  <span className="step-number" aria-hidden="true">{index + 1}</span>
+                  <span className="step-content">{step}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {guidance.followUpQuestion && (
+            <div className="guidance-followup-box">
+              <strong className="followup-label">Follow-up clarification:</strong>{' '}
+              <span>{guidance.followUpQuestion}</span>
+            </div>
+          )}
+        </section>
       )}
 
-      {guidance.cautions.length > 0 && (
-        <div className="cautions-box">
-          <h4 className="cautions-heading">⚠️ Important Cautions</h4>
-          <ul className="cautions-list">
-            {guidance.cautions.map((caution, index) => (
-              <li key={index}>{caution}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {sources.length > 0 && (
-        <div className="guidance-section">
-          <h4 className="guidance-subheading">
-            Verified Official Sources (Supporting Evidence)
-          </h4>
-          <p className="sources-explain-note">
-            Kadam retrieved the official department guidance below to support these steps. Open any link to verify directly.
-          </p>
-          <div className="sources-grid">
+      {/* Section 4: Official sources */}
+      {sources && sources.length > 0 && (
+        <section className="guidance-section-block sources-section">
+          <h4 className="section-title">{strings.officialSources}</h4>
+          <p className="sources-disclaimer">{strings.officialSourcesSubtext}</p>
+          <div className="sources-card-grid">
             {sources.map((source) => (
-              <SourceCard key={source.sourceId} source={source} />
+              <SourceCard key={source.sourceId} source={source} strings={strings} />
             ))}
           </div>
-        </div>
+        </section>
       )}
-
-      {guidance.followUpQuestion && (
-        <div className="guidance-followup">
-          <strong>Follow-up:</strong> {guidance.followUpQuestion}
-        </div>
-      )}
-    </div>
+    </article>
   );
 };

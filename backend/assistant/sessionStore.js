@@ -2,10 +2,21 @@ import { randomUUID } from "node:crypto";
 
 const sessions = new Map();
 const MAX_SESSIONS = 500;
-export const MAX_TURNS_PER_SESSION = 20;
+
+export const DEFAULT_MAX_TURNS_PER_SESSION = 50;
+export const MAX_TURNS_PER_SESSION = 50;
+
+export function getMaxSessionTurns() {
+  const raw = process.env.MAX_SESSION_TURNS;
+  if (!raw) return DEFAULT_MAX_TURNS_PER_SESSION;
+  const parsed = parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_TURNS_PER_SESSION;
+}
 
 export function normalizeLanguage(language) {
-  return language === "te-IN" || language === "te" ? "te-IN" : "en-IN";
+  if (language === "hi-IN" || language === "hi") return "hi-IN";
+  if (language === "te-IN" || language === "te") return "te-IN";
+  return "en-IN";
 }
 
 export function createSession(language = "en-IN") {
@@ -55,6 +66,19 @@ export function appendMessage(session, role, content) {
 }
 
 export function updateSessionContext(session, updates = {}) {
+  // If the citizen switched to a different service, clear stale topic-specific fields
+  if (
+    updates.service &&
+    session.context.service &&
+    updates.service !== session.context.service
+  ) {
+    session.context.issue = null;
+    session.context.applicationStage = null;
+    session.context.applicationType = null;
+    session.context.applicantAgeCategory = null;
+    session.context.location = null;
+  }
+
   const allowedKeys = [
     "service",
     "intent",
@@ -80,3 +104,16 @@ export function updateSessionContext(session, updates = {}) {
 
   session.updatedAt = Date.now();
 }
+
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const PRUNE_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+
+const pruneTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of sessions.entries()) {
+    if (now - session.updatedAt > SESSION_TTL_MS) {
+      sessions.delete(id);
+    }
+  }
+}, PRUNE_INTERVAL_MS);
+if (pruneTimer.unref) pruneTimer.unref();

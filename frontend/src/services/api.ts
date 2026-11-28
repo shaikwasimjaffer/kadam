@@ -1,12 +1,21 @@
-export type SupportedLanguage = 'en-IN' | 'te-IN';
+export type SupportedLanguage = 'en-IN' | 'te-IN' | 'hi-IN';
 export type SttLanguageMode = 'auto' | SupportedLanguage;
 export type SupportedServiceId = 'nsp' | 'pan' | 'passport';
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  details?: Record<string, unknown>;
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    details?: Record<string, unknown>
+  ) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 
@@ -90,7 +99,12 @@ export interface SpeakResponse {
 async function parseJsonOrThrow<T>(response: Response, fallbackMessage: string): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new ApiError(response.status, data.error || data.message || fallbackMessage);
+    throw new ApiError(
+      response.status,
+      data.error || data.message || fallbackMessage,
+      data.code,
+      data.details
+    );
   }
   return data as T;
 }
@@ -150,7 +164,8 @@ export async function sendAssistTurn(
   sessionId: string,
   message: string,
   language: SupportedLanguage,
-  serviceId?: SupportedServiceId | null
+  serviceId?: SupportedServiceId | null,
+  inputType: 'text' | 'voice' = 'text'
 ): Promise<AssistTurnResponse> {
   const response = await fetch('/api/assist/turn', {
     method: 'POST',
@@ -159,6 +174,7 @@ export async function sendAssistTurn(
       sessionId,
       message,
       language,
+      inputType,
       ...(serviceId ? { serviceId } : {}),
     }),
   });

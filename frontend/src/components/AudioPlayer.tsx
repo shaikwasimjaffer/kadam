@@ -1,19 +1,23 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { synthesizeSpeech, type SupportedLanguage } from '../services/api';
+import type { UIStrings } from '../i18n';
 
 interface AudioPlayerProps {
   text: string;
   language: SupportedLanguage;
-  label?: string;
+  strings: UIStrings;
 }
+
+let activeGlobalAudio: HTMLAudioElement | null = null;
+let activeGlobalSetState: ((st: 'idle' | 'loading' | 'playing' | 'paused') => void) | null = null;
 
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   text,
   language,
-  label,
+  strings,
 }) => {
   const [state, setState] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
-  const [error, setError] = useState<string | null>(null);
+  const [hasError, setHasError] = useState<boolean>(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const cachedSrcRef = useRef<string | null>(null);
   const cachedKeyRef = useRef<string>('');
@@ -22,13 +26,17 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     return () => {
       if (audioRef.current) {
         audioRef.current.pause();
+        if (activeGlobalAudio === audioRef.current) {
+          activeGlobalAudio = null;
+          activeGlobalSetState = null;
+        }
         audioRef.current = null;
       }
     };
   }, []);
 
   const handleTogglePlay = async () => {
-    setError(null);
+    setHasError(false);
 
     if (state === 'playing' && audioRef.current) {
       audioRef.current.pause();
@@ -37,6 +45,12 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     }
 
     if (state === 'paused' && audioRef.current) {
+      if (activeGlobalAudio && activeGlobalAudio !== audioRef.current) {
+        activeGlobalAudio.pause();
+        if (activeGlobalSetState) activeGlobalSetState('idle');
+      }
+      activeGlobalAudio = audioRef.current;
+      activeGlobalSetState = setState;
       await audioRef.current.play();
       setState('playing');
       return;
@@ -59,41 +73,79 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       const audio = new Audio(src);
       audioRef.current = audio;
 
-      audio.onended = () => setState('idle');
+      if (activeGlobalAudio && activeGlobalAudio !== audio) {
+        activeGlobalAudio.pause();
+        if (activeGlobalSetState) activeGlobalSetState('idle');
+      }
+      activeGlobalAudio = audio;
+      activeGlobalSetState = setState;
+
+      audio.onended = () => {
+        setState('idle');
+        if (activeGlobalAudio === audio) {
+          activeGlobalAudio = null;
+          activeGlobalSetState = null;
+        }
+      };
+
       audio.onerror = () => {
         setState('idle');
-        setError('Could not play generated audio.');
+        setHasError(true);
       };
 
       await audio.play();
       setState('playing');
-    } catch (err: unknown) {
-      const e = err as Error;
+    } catch {
       setState('idle');
-      setError(e.message || 'Voice playback unavailable.');
+      setHasError(true);
     }
   };
 
-  const buttonText =
-    state === 'loading'
-      ? 'Generating voice...'
-      : state === 'playing'
-      ? '⏸ Pause Voice'
-      : state === 'paused'
-      ? '▶ Resume Voice'
-      : label || (language === 'te-IN' ? '🔊 తెలుగులో వినండి (Listen)' : '🔊 Listen to Response');
-
   return (
-    <div className="audio-tts-wrapper">
+    <div className="audio-control-inline">
       <button
         type="button"
-        className={`btn-tts ${state === 'playing' ? 'playing' : ''}`}
+        className={`btn-listen-response ${state}`}
         onClick={handleTogglePlay}
         disabled={state === 'loading'}
+        aria-label={
+          state === 'playing'
+            ? strings.pauseAudio
+            : state === 'loading'
+            ? strings.listeningAudio
+            : strings.listenToResponse
+        }
       >
-        {buttonText}
+        <span className="audio-icon" aria-hidden="true">
+          {state === 'loading' ? (
+            <span className="civic-spinner-sm"></span>
+          ) : state === 'playing' ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1" />
+              <rect x="14" y="4" width="4" height="16" rx="1" />
+            </svg>
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+          )}
+        </span>
+        <span className="audio-btn-text">
+          {state === 'loading'
+            ? strings.listeningAudio
+            : state === 'playing'
+            ? strings.pauseAudio
+            : strings.listenToResponse}
+        </span>
       </button>
-      {error && <span className="tts-error">{error}</span>}
+
+      {hasError && (
+        <span className="audio-error-text" role="alert">
+          {strings.audioUnavailable}
+        </span>
+      )}
     </div>
   );
 };

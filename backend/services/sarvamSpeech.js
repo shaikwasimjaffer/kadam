@@ -1,9 +1,22 @@
 const SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech";
 
+function prepareSpeechText(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/\*(.*?)\*/g, "$1")
+    .replace(/#{1,6}\s+/g, "")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/https?:\/\/([\w.-]+)(\/[^\s]*)?/gi, "$1")
+    .replace(/^\s*[-*•]\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
  * Convert text into base64 MP3 audio using Sarvam Bulbul v4 Flash.
  * @param {string} text
- * @param {string} languageCode - 'en-IN' or 'te-IN'
+ * @param {string} languageCode - 'en-IN', 'te-IN', or 'hi-IN'
  * @param {string} speaker - Compatible Bulbul v4 Flash speaker ID
  * @returns {Promise<string>} Base64-encoded MP3 audio
  */
@@ -29,7 +42,7 @@ export async function generateSpeech(text, languageCode, speaker) {
     },
     body: JSON.stringify({
       model: "bulbul:v4-flash",
-      text,
+      text: prepareSpeechText(text),
       language_code: languageCode,
       speaker,
       output_audio_codec: "mp3",

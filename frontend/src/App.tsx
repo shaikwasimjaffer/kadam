@@ -1,44 +1,20 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import './App.css';
 import {
   ApiError,
   createAssistSession,
-  fetchHealth,
   sendAssistTurn,
   type SessionFacts,
-  type SttLanguageMode,
   type SupportedLanguage,
   type SupportedServiceId,
   type TranscribeResponse,
 } from './services/api';
+import { STRINGS, type UIStrings } from './i18n';
 import { LanguageSelector } from './components/LanguageSelector';
 import { ServiceSelector } from './components/ServiceSelector';
 import { VoiceRecorder } from './components/VoiceRecorder';
 import { TranscriptPreview } from './components/TranscriptPreview';
 import { ChatMessage, type ConversationItem } from './components/ChatMessage';
-
-const PROBLEM_STARTERS = [
-  {
-    title: 'Scholarship (NSP) returned',
-    desc: 'Marked defective or returned for correction',
-    prompt: 'My National Scholarship Portal application was returned as defective, and I do not understand what to fix.',
-  },
-  {
-    title: 'PAN discrepancy or status',
-    desc: 'Discrepancy letter or tracking confusion',
-    prompt: 'I received a PAN application discrepancy letter or need help checking status.',
-  },
-  {
-    title: 'Passport pending / PV',
-    desc: 'Police verification or RPO hold',
-    prompt: 'My Passport Seva application is pending after police verification. What should I do?',
-  },
-  {
-    title: 'Other application issue',
-    desc: 'Ask about rejection or documents',
-    prompt: 'My government service application was rejected.',
-  },
-];
 
 interface PendingTranscript {
   text: string;
@@ -47,50 +23,49 @@ interface PendingTranscript {
   probability: number;
 }
 
+function formatServiceDisplayName(serviceId: string | null | undefined, strings: UIStrings): string | null {
+  if (!serviceId) return null;
+  if (serviceId === 'nsp') return strings.serviceNsp;
+  if (serviceId === 'pan') return strings.servicePan;
+  if (serviceId === 'passport') return strings.servicePassport;
+  return null;
+}
+
+function formatIssueDisplayName(issue: string | null | undefined): string | null {
+  if (!issue || typeof issue !== 'string') return null;
+  const clean = issue.trim();
+  if (!clean || clean === 'unknown') return null;
+  return clean
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export const App: React.FC = () => {
-  const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
-  const [sarvamConfigured, setSarvamConfigured] = useState<boolean>(true);
+  // Citizen-selected interface language: defaults to English, can be toggled to Telugu or Hindi
+  const [uiLanguage, setUiLanguage] = useState<SupportedLanguage>('en-IN');
+  const strings = STRINGS[uiLanguage];
 
-  const [language, setLanguage] = useState<SupportedLanguage>('en-IN');
-  const [sttMode, setSttMode] = useState<SttLanguageMode>('auto');
   const [selectedService, setSelectedService] = useState<SupportedServiceId | null>(null);
-
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [caseState, setCaseState] = useState<string>('START');
-  const [facts, setFacts] = useState<SessionFacts | null>(null);
   const [messages, setMessages] = useState<ConversationItem[]>([]);
+  const [currentFacts, setCurrentFacts] = useState<SessionFacts | null>(null);
 
   const [textInput, setTextInput] = useState<string>('');
   const [pendingTranscript, setPendingTranscript] = useState<PendingTranscript | null>(null);
 
   const [isSending, setIsSending] = useState<boolean>(false);
+  const sendingRef = useRef<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Health polling
-  useEffect(() => {
-    const check = async () => {
-      try {
-        const data = await fetchHealth();
-        setBackendOnline(true);
-        setSarvamConfigured(Boolean(data.sarvamConfigured));
-      } catch {
-        setBackendOnline(false);
-      }
-    };
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-    check();
-    const interval = setInterval(check, 12000);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Initialize initial session asynchronously (avoids synchronous setState inside effect)
+  // Initialize fresh session ONLY on mount (changing uiLanguage does NOT wipe the case or recreate session)
   useEffect(() => {
     let active = true;
-    createAssistSession('en-IN')
+    createAssistSession(uiLanguage)
       .then((session) => {
         if (!active) return;
         setSessionId(session.sessionId);
-        setCaseState(session.state);
       })
       .catch(() => {
         if (active) setSessionId(null);
@@ -98,61 +73,79 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Run once on initial mount
 
-  const startFreshSession = useCallback(
-    async (targetLang: SupportedLanguage = language) => {
-      setErrorMessage(null);
-      setPendingTranscript(null);
-      setMessages([]);
-      setFacts(null);
-      setCaseState('START');
-      setTextInput('');
+  // Auto-scroll to bottom as messages appear in State B
+  useEffect(() => {
+    if (messages.length > 0) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, isSending]);
 
-      try {
-        const session = await createAssistSession(targetLang);
-        setSessionId(session.sessionId);
-        setCaseState(session.state);
-      } catch {
-        setSessionId(null);
-      }
-    },
-    [language]
-  );
+  // "New Case" button handler: returns cleanly to State A (Welcome Screen) with fresh session
+  const startFreshSession = useCallback(async () => {
+    setErrorMessage(null);
+    setPendingTranscript(null);
+    setMessages([]);
+    setCurrentFacts(null);
+    setTextInput('');
+    setSelectedService(null);
 
-  const handleLanguageChange = (nextLang: SupportedLanguage) => {
-    setLanguage(nextLang);
-  };
+    try {
+      const session = await createAssistSession(uiLanguage);
+      setSessionId(session.sessionId);
+    } catch {
+      setSessionId(null);
+    }
+  }, [uiLanguage]);
 
   const handleTranscribed = (res: TranscribeResponse) => {
     setErrorMessage(null);
-
-    if (sttMode === 'auto' && res.language_code === 'te-IN') {
-      setLanguage('te-IN');
-    } else if (sttMode === 'auto' && res.language_code === 'en-IN') {
-      setLanguage('en-IN');
-    }
+    const langLabel =
+      res.language_code === 'hi-IN'
+        ? 'Hindi'
+        : res.language_code === 'te-IN'
+        ? 'Telugu'
+        : res.language_name || 'English';
 
     setPendingTranscript({
       text: res.transcript,
-      languageName: res.language_name || res.language_code,
+      languageName: langLabel,
       languageCode: res.language_code,
       probability: res.confidence,
     });
   };
 
-  const submitMessageToKadam = async (rawMessage: string) => {
+  const submitMessageToKadam = async (
+    rawMessage: string,
+    inputType: 'text' | 'voice' = 'text',
+    explicitLang?: SupportedLanguage
+  ) => {
     const cleanMessage = rawMessage.trim();
-    if (!cleanMessage || isSending) return;
+    if (!cleanMessage || isSending || sendingRef.current) return;
 
+    sendingRef.current = true;
     setErrorMessage(null);
     setIsSending(true);
+
+    // Determine turn language based on Hindi/Telugu script, explicit STT result, or current UI language
+    const hasTelugu = /[\u0C00-\u0C7F]/.test(cleanMessage);
+    const hasHindi = /[\u0900-\u097F]/.test(cleanMessage);
+    const turnLanguage: SupportedLanguage =
+      explicitLang === 'hi-IN' || hasHindi
+        ? 'hi-IN'
+        : explicitLang === 'te-IN' || hasTelugu
+        ? 'te-IN'
+        : explicitLang === 'en-IN'
+        ? 'en-IN'
+        : uiLanguage;
 
     const userItem: ConversationItem = {
       id: `user-${Date.now()}`,
       role: 'user',
       text: cleanMessage,
-      language,
+      language: turnLanguage,
     };
 
     setMessages((prev) => [...prev, userItem]);
@@ -160,7 +153,7 @@ export const App: React.FC = () => {
     try {
       let activeSessionId = sessionId;
       if (!activeSessionId) {
-        const created = await createAssistSession(language);
+        const created = await createAssistSession(turnLanguage);
         activeSessionId = created.sessionId;
         setSessionId(activeSessionId);
       }
@@ -170,27 +163,39 @@ export const App: React.FC = () => {
         response = await sendAssistTurn(
           activeSessionId,
           cleanMessage,
-          language,
-          selectedService
+          turnLanguage,
+          selectedService,
+          inputType
         );
       } catch (err) {
-        // Auto-recover transparently if backend restarted and session expired (404)
+        // Transparent auto-recovery if session expired or container restarted
         if (err instanceof ApiError && err.status === 404) {
-          const recreated = await createAssistSession(language);
+          const recreated = await createAssistSession(turnLanguage);
           setSessionId(recreated.sessionId);
           response = await sendAssistTurn(
             recreated.sessionId,
             cleanMessage,
-            language,
-            selectedService
+            turnLanguage,
+            selectedService,
+            inputType
           );
         } else {
           throw err;
         }
       }
 
-      setCaseState(response.state);
-      setFacts(response.facts);
+      if (response.facts) {
+        setCurrentFacts(response.facts);
+        if (
+          response.facts.serviceId === 'nsp' ||
+          response.facts.serviceId === 'pan' ||
+          response.facts.serviceId === 'passport'
+        ) {
+          setSelectedService(response.facts.serviceId);
+        } else {
+          setSelectedService(null);
+        }
+      }
 
       const assistantItem: ConversationItem = {
         id: `assistant-${Date.now()}`,
@@ -204,9 +209,29 @@ export const App: React.FC = () => {
 
       setMessages((prev) => [...prev, assistantItem]);
     } catch (err: unknown) {
-      const error = err as Error;
-      setErrorMessage(error.message || 'Unable to get a response from Kadam.');
+      if (err instanceof ApiError && err.code === 'SESSION_TURN_LIMIT_REACHED') {
+        setErrorMessage(
+          err.message ||
+            (uiLanguage === 'hi-IN'
+              ? 'यह बातचीत 50 संदेशों की अधिकतम सीमा तक पहुंच गई है। कृपया नया मामला शुरू करें।'
+              : uiLanguage === 'te-IN'
+              ? 'ఈ సంభాషణ 50 సందేశాల పరిమితిని చేరుకుంది. దయచేసి కొత్త సమస్యను ప్రారంభించండి.'
+              : 'This conversation has reached the maximum 50-message limit. Please start a new case.')
+        );
+      } else if (err instanceof ApiError && err.code === 'SARVAM_RATE_LIMIT') {
+        setErrorMessage(
+          uiLanguage === 'hi-IN'
+            ? 'सर्विस अस्थायी रूप से व्यस्त है। कृपया कुछ देर बाद पुनः प्रयास करें।'
+            : uiLanguage === 'te-IN'
+            ? 'సేవ బిజీగా ఉంది. దయచేసి కాసేపటి తర్వాత మళ్లీ ప్రయత్నించండి.'
+            : 'Service is temporarily busy. Please wait a moment and try again.'
+        );
+      } else {
+        const error = err as Error;
+        setErrorMessage(error.message || strings.genericError);
+      }
     } finally {
+      sendingRef.current = false;
       setIsSending(false);
     }
   };
@@ -215,8 +240,15 @@ export const App: React.FC = () => {
     if (!pendingTranscript) return;
     const confirmedText = pendingTranscript.text.trim();
     if (!confirmedText) return;
+    const confirmedLang = (
+      pendingTranscript.languageCode === 'hi-IN'
+        ? 'hi-IN'
+        : pendingTranscript.languageCode === 'te-IN'
+        ? 'te-IN'
+        : 'en-IN'
+    ) as SupportedLanguage;
     setPendingTranscript(null);
-    await submitMessageToKadam(confirmedText);
+    await submitMessageToKadam(confirmedText, 'voice', confirmedLang);
   };
 
   const handleTextSubmit = async (e: React.FormEvent) => {
@@ -224,233 +256,338 @@ export const App: React.FC = () => {
     const messageToSend = textInput.trim();
     if (!messageToSend) return;
     setTextInput('');
-    await submitMessageToKadam(messageToSend);
+    await submitMessageToKadam(messageToSend, 'text');
   };
 
+  const handleCommonProblemClick = (prompt: string) => {
+    submitMessageToKadam(prompt, 'text');
+  };
+
+  const isWelcomeScreen = messages.length === 0;
+
+  // Resolved context values for State B
+  const activeServiceDisplay = formatServiceDisplayName(
+    currentFacts?.serviceId || selectedService,
+    strings
+  );
+  const activeIssueDisplay = formatIssueDisplayName(
+    currentFacts?.issueType
+  );
+  const activeLangDisplay =
+    uiLanguage === 'hi-IN'
+      ? strings.languageHi
+      : uiLanguage === 'te-IN'
+      ? strings.languageTe
+      : strings.languageEn;
+
   return (
-    <div className="kadam-app">
-      {/* 1. Header */}
-      <header className="kadam-header">
-        <div className="header-top-row">
-          <div className="kadam-brand">
-            <div className="kadam-logo-badge">క</div>
-            <div>
-              <h1 className="kadam-title">KADAM · CIVIC ASSISTANCE</h1>
-              <p className="kadam-tagline">
-                Voice-first troubleshooting for NSP, PAN &amp; Passport Seva applications
-              </p>
-            </div>
+    <div className={`kadam-desk-shell ${isWelcomeScreen ? 'view-welcome' : 'view-conversation'}`}>
+      {/* ─────────────────────────────────────────────────────────────
+          1. HEADER (Adapts between State A Full and State B Compact)
+         ───────────────────────────────────────────────────────────── */}
+      <header className={`desk-header ${isWelcomeScreen ? 'header-welcome' : 'header-compact'}`}>
+        <div className="desk-header-brand">
+          <div className="desk-emblem" aria-hidden="true">
+            <span>క</span>
           </div>
+          <div className="desk-brand-copy">
+            <h1 className="desk-brand-title">Kadam</h1>
+            {isWelcomeScreen && (
+              <p className="desk-brand-descriptor">{strings.brandDescriptor}</p>
+            )}
+          </div>
+        </div>
 
-          <div className="header-actions">
-            <div className="backend-indicator">
-              <span
-                className={`status-dot ${
-                  backendOnline
-                    ? sarvamConfigured
-                      ? 'connected'
-                      : 'warning'
-                    : ''
-                }`}
-              ></span>
-              <span>
-                {backendOnline === null
-                  ? 'Checking backend...'
-                  : backendOnline
-                  ? sarvamConfigured
-                    ? 'Backend Connected'
-                    : 'Connected · API key not set'
-                  : 'Backend Disconnected'}
-              </span>
-            </div>
-
+        <div className="desk-header-controls">
+          <LanguageSelector
+            currentLanguage={uiLanguage}
+            onLanguageChange={setUiLanguage}
+            disabled={isSending}
+          />
+          {!isWelcomeScreen && (
             <button
               type="button"
-              className="btn-new-case"
-              onClick={() => startFreshSession(language)}
+              className="btn-new-case-action"
+              onClick={startFreshSession}
               disabled={isSending}
+              aria-label={strings.newCase}
             >
-              🔄 New Case
+              <span aria-hidden="true">🔄</span>
+              <span>{strings.newCase}</span>
             </button>
-          </div>
+          )}
         </div>
       </header>
 
-      {/* 2. Language & Service Controls */}
-      <LanguageSelector
-        language={language}
-        sttMode={sttMode}
-        onLanguageChange={handleLanguageChange}
-        onSttModeChange={setSttMode}
-        disabled={isSending}
-      />
-
-      <ServiceSelector
-        selectedService={selectedService}
-        onSelectService={setSelectedService}
-        disabled={isSending}
-      />
-
-      {/* 3. Main Civic Workspace */}
-      <main className="kadam-main">
-        {backendOnline && !sarvamConfigured && (
-          <div className="no-key-notice">
-            ⚠️ <strong>Sarvam API key is not configured.</strong> The interface is ready,
-            but voice transcription, guided AI troubleshooting, and speech playback require
-            a valid <code>SARVAM_API_KEY</code> on the backend.
-          </div>
-        )}
-
-        {/* Welcome & Problem Category Starters (before first turn) */}
-        {messages.length === 0 && (
-          <section className="welcome-panel">
-            <div>
-              <h2 className="welcome-heading">How can we help you today?</h2>
-              <p className="welcome-subtext">
-                Speak or type your application issue in English or Telugu, or paste the wording
-                from a return or rejection notice.
-              </p>
-            </div>
-
-            <div className="supported-services-note">
-              <strong>Round 2 Scope (3 Services · 2 Languages):</strong> National Scholarship Portal
-              (NSP) · PAN Services · Passport Seva. <em>Kadam gives official source-grounded
-              guidance and never accesses live government portals.</em>
-            </div>
-
-            <div className="starter-grid">
-              {PROBLEM_STARTERS.map((starter) => (
-                <button
-                  key={starter.title}
-                  type="button"
-                  className="starter-card"
-                  onClick={() => submitMessageToKadam(starter.prompt)}
-                  disabled={isSending}
-                >
-                  <span className="starter-title">{starter.title}</span>
-                  <span className="starter-desc">{starter.desc}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Extracted Facts / State Strip */}
-        {messages.length > 0 && (
-          <section className="case-status-bar" aria-label="Case progress">
-            <div className="case-pills">
-              <span className="case-pill state-pill">State: {caseState}</span>
-              {facts?.serviceId && (
-                <span className="case-pill">Service: {facts.serviceId}</span>
-              )}
-              {facts?.applicationType && (
-                <span className="case-pill">Type: {facts.applicationType}</span>
-              )}
-              {facts?.applicantAgeCategory && (
-                <span className="case-pill">Applicant: {facts.applicantAgeCategory}</span>
-              )}
-              {facts?.location && (
-                <span className="case-pill">Location: {facts.location}</span>
-              )}
-              {facts?.issueType && (
-                <span className="case-pill">Issue: {facts.issueType}</span>
-              )}
-              {facts?.jurisdiction && (
-                <span className="case-pill">Jurisdiction: {facts.jurisdiction}</span>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* Conversation Timeline */}
-        {messages.length > 0 && (
-          <section className="conversation-thread" aria-live="polite">
-            {messages.map((item) => (
-              <ChatMessage key={item.id} item={item} />
-            ))}
-          </section>
-        )}
-
-        {isSending && (
-          <div className="loading-inline">
-            <span className="spinner-sm"></span>
-            <span>Analyzing details and checking verified official instructions...</span>
-          </div>
-        )}
-
-        {errorMessage && (
-          <div className="error-banner" role="alert">
-            <span>⚠️</span>
-            <div>{errorMessage}</div>
-          </div>
-        )}
-
-        {/* 4. Voice + Editable Transcript + Text/Notice Input */}
-        <section className="composer-section">
-          <VoiceRecorder
-            sttMode={sttMode}
+      {/* ─────────────────────────────────────────────────────────────
+          STATE A: WELCOME SCREEN (Before first citizen message)
+         ───────────────────────────────────────────────────────────── */}
+      {isWelcomeScreen && (
+        <>
+          {/* Optional Service Selection */}
+          <ServiceSelector
+            selectedService={selectedService}
+            onSelectService={setSelectedService}
             disabled={isSending}
-            onTranscribed={handleTranscribed}
-            onError={(msg) => setErrorMessage(msg || null)}
+            strings={strings}
           />
 
-          {pendingTranscript && (
-            <TranscriptPreview
-              transcript={pendingTranscript.text}
-              detectedLanguage={pendingTranscript.languageName}
-              languageCode={pendingTranscript.languageCode}
-              languageProbability={pendingTranscript.probability}
-              disabled={isSending}
-              onChange={(updated) =>
-                setPendingTranscript((prev) =>
-                  prev ? { ...prev, text: updated } : null
-                )
-              }
-              onConfirmSend={handleConfirmTranscript}
-              onDiscard={() => setPendingTranscript(null)}
-            />
+          <main className="desk-main-content welcome-layout">
+            <section className="intro-hero-section">
+              <div className="intro-text-block">
+                <h2 className="intro-headline">{strings.introHeading}</h2>
+                <p className="intro-description">{strings.introSubtext}</p>
+              </div>
+
+              {/* Large Prominent Voice Action */}
+              <div className="voice-hero-wrapper">
+                <VoiceRecorder
+                  disabled={isSending}
+                  onTranscribed={handleTranscribed}
+                  onError={(msg) => setErrorMessage(msg || null)}
+                  strings={strings}
+                />
+              </div>
+
+              {/* Transcript Confirmation Card (if voice recorded) */}
+              {pendingTranscript && (
+                <TranscriptPreview
+                  transcript={pendingTranscript.text}
+                  detectedLanguage={pendingTranscript.languageName}
+                  languageCode={pendingTranscript.languageCode}
+                  languageProbability={pendingTranscript.probability}
+                  disabled={isSending}
+                  strings={strings}
+                  onChange={(updated) =>
+                    setPendingTranscript((prev) =>
+                      prev ? { ...prev, text: updated } : null
+                    )
+                  }
+                  onConfirmSend={handleConfirmTranscript}
+                  onDiscard={() => setPendingTranscript(null)}
+                />
+              )}
+
+              {/* Text Input Form Alternative */}
+              <form className="text-entry-form" onSubmit={handleTextSubmit}>
+                <div className="text-area-wrapper">
+                  <textarea
+                    className="desk-textarea"
+                    rows={3}
+                    value={textInput}
+                    onChange={(e) => setTextInput(e.target.value)}
+                    placeholder={strings.textPlaceholder}
+                    disabled={isSending}
+                    maxLength={2000}
+                  />
+                </div>
+
+                <div className="text-entry-footer">
+                  <span className="privacy-badge-note">
+                    🔒 {strings.privacyWarning}
+                  </span>
+                  <button
+                    type="submit"
+                    className="btn-desk-send"
+                    disabled={isSending || textInput.trim().length === 0}
+                  >
+                    {strings.sendAction} →
+                  </button>
+                </div>
+              </form>
+
+              {/* Common Problems Shortcuts */}
+              <section className="common-problems-section" aria-label={strings.commonProblemsTitle}>
+                <h3 className="common-problems-heading">{strings.commonProblemsTitle}</h3>
+                <div className="common-problems-grid">
+                  {strings.commonProblems.map((prob) => (
+                    <button
+                      key={prob.id}
+                      type="button"
+                      className="problem-shortcut-card"
+                      onClick={() => handleCommonProblemClick(prob.prompt)}
+                      disabled={isSending}
+                    >
+                      <span className="shortcut-arrow" aria-hidden="true">→</span>
+                      <span className="shortcut-text">{prob.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Trust Disclaimer */}
+              <div className="desk-disclaimer-box">
+                <p>{strings.independentToolDisclaimer}</p>
+              </div>
+            </section>
+
+            {/* Error Alert */}
+            {errorMessage && (
+              <div className="desk-error-alert" role="alert">
+                <span className="error-icon" aria-hidden="true">⚠️</span>
+                <span className="error-message-text">{errorMessage}</span>
+              </div>
+            )}
+          </main>
+
+          <footer className="desk-footer">
+            <p className="footer-line-primary">
+              Kadam · Government services, made understandable.
+            </p>
+            <p className="footer-line-secondary">
+              Grounded in verified official guidelines · English, తెలుగు &amp; हिन्दी
+            </p>
+          </footer>
+        </>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          STATE B: DEDICATED CONVERSATIONAL INTERFACE (After 1st message)
+         ───────────────────────────────────────────────────────────── */}
+      {!isWelcomeScreen && (
+        <div className="conversation-screen-layout">
+          {/* Compact Case Context Bar (Service, Issue, Language) */}
+          {(activeServiceDisplay || activeIssueDisplay) && (
+            <div className="compact-context-indicator" aria-label="Current case details">
+              <div className="context-indicator-chips">
+                {activeServiceDisplay && (
+                  <span className="context-pill service-pill">
+                    <span className="pill-prefix">{strings.contextService}:</span>
+                    <strong>{activeServiceDisplay}</strong>
+                  </span>
+                )}
+                {activeIssueDisplay && (
+                  <span className="context-pill issue-pill">
+                    <span className="pill-prefix">{strings.contextIssue}:</span>
+                    <strong>{activeIssueDisplay}</strong>
+                  </span>
+                )}
+                <span className="context-pill lang-pill">
+                  <span className="pill-prefix">{strings.contextLanguage}:</span>
+                  <strong>{activeLangDisplay}</strong>
+                </span>
+              </div>
+            </div>
           )}
 
-          <form className="text-form" onSubmit={handleTextSubmit}>
-            <textarea
-              className="text-input-box"
-              rows={2}
-              value={textInput}
-              onChange={(e) => setTextInput(e.target.value)}
-              placeholder={
-                language === 'te-IN'
-                  ? 'మీ దరఖాస్తు సమస్యను ఇక్కడ టైప్ చేయండి లేదా నోటీసు సందేశాన్ని పేస్ట్ చేయండి...'
-                  : 'Example: "My scholarship application was returned for correction. What should I do?"'
-              }
-              disabled={isSending}
-              maxLength={2000}
-            />
-            <div className="text-form-footer">
-              <span className="privacy-hint">
-                🔒 Do not share Aadhaar numbers, OTPs, bank passwords, or private credentials.
-              </span>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={isSending || textInput.trim().length === 0}
-              >
-                Send Message →
-              </button>
-            </div>
-          </form>
-        </section>
-      </main>
+          {/* Primary Conversation History Area */}
+          <main className="conversation-messages-area" aria-live="polite">
+            <div className="conversation-thread-container">
+              {messages.map((item) => (
+                <ChatMessage key={item.id} item={item} strings={strings} />
+              ))}
 
-      {/* 5. Footer */}
-      <footer className="kadam-footer">
-        <span>Kadam · Voice-First Civic Assistance</span>
-        <span>
-          Powered by{' '}
-          <strong className="sarvam-badge">
-            Sarvam AI (Saaras v4 · 105B Conversations · Bulbul v4 Flash)
-          </strong>
-        </span>
-      </footer>
+              {/* Inline Assistant Loading Indicator */}
+              {isSending && (
+                <div className="desk-loading-row" role="status">
+                  <span className="civic-spinner-sm" aria-hidden="true"></span>
+                  <span className="loading-copy">{strings.analyzingResponse}</span>
+                </div>
+              )}
+
+              {/* Scroll anchor */}
+              <div ref={messagesEndRef} />
+            </div>
+          </main>
+
+          {/* Global Error Banner (non-destructive) */}
+          {errorMessage && (
+            <div className="desk-error-alert conversation-error-alert" role="alert">
+              <span className="error-icon" aria-hidden="true">⚠️</span>
+              <span className="error-message-text">{errorMessage}</span>
+              {errorMessage.toLowerCase().includes('case') ||
+              errorMessage.toLowerCase().includes('मामला') ||
+              errorMessage.toLowerCase().includes('సమస్య') ? (
+                <button
+                  type="button"
+                  className="btn-error-reset"
+                  onClick={startFreshSession}
+                >
+                  {strings.newCase}
+                </button>
+              ) : null}
+            </div>
+          )}
+
+          {/* Persistent Docked Composer Area at Bottom */}
+          <footer className="docked-composer-area">
+            {/* Transcript Preview Modal/Card when voice recording completes */}
+            {pendingTranscript && (
+              <div className="docked-transcript-overlay">
+                <TranscriptPreview
+                  transcript={pendingTranscript.text}
+                  detectedLanguage={pendingTranscript.languageName}
+                  languageCode={pendingTranscript.languageCode}
+                  languageProbability={pendingTranscript.probability}
+                  disabled={isSending}
+                  strings={strings}
+                  onChange={(updated) =>
+                    setPendingTranscript((prev) =>
+                      prev ? { ...prev, text: updated } : null
+                    )
+                  }
+                  onConfirmSend={handleConfirmTranscript}
+                  onDiscard={() => setPendingTranscript(null)}
+                />
+              </div>
+            )}
+
+            <div className="docked-composer-card">
+              <form className="docked-input-form" onSubmit={handleTextSubmit}>
+                <div className="docked-controls-row">
+                  {/* Primary Voice Action (Compact) */}
+                  <div className="composer-voice-cell">
+                    <VoiceRecorder
+                      disabled={isSending}
+                      onTranscribed={handleTranscribed}
+                      onError={(msg) => setErrorMessage(msg || null)}
+                      strings={strings}
+                      compact={true}
+                    />
+                  </div>
+
+                  {/* Text Input */}
+                  <div className="composer-text-cell">
+                    <textarea
+                      className="docked-textarea"
+                      rows={1}
+                      value={textInput}
+                      onChange={(e) => setTextInput(e.target.value)}
+                      placeholder={strings.followUpPlaceholder}
+                      disabled={isSending}
+                      maxLength={2000}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          handleTextSubmit(e);
+                        }
+                      }}
+                    />
+                  </div>
+
+                  {/* Send Action */}
+                  <div className="composer-send-cell">
+                    <button
+                      type="submit"
+                      className="btn-docked-send"
+                      disabled={isSending || textInput.trim().length === 0}
+                      aria-label={strings.sendAction}
+                    >
+                      <span className="send-arrow" aria-hidden="true">→</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="composer-sub-row">
+                  <span className="privacy-badge-note">
+                    🔒 {strings.privacyWarning}
+                  </span>
+                </div>
+              </form>
+            </div>
+          </footer>
+        </div>
+      )}
     </div>
   );
 };

@@ -19,6 +19,9 @@ const MAX_VOICE_REQUESTS_PER_WINDOW = 30;
 
 function checkVoiceRateLimit(req, res, next) {
   const ip = req.ip || "unknown";
+  if (process.env.NODE_ENV === "test" || ip === "127.0.0.1" || ip === "::1") {
+    return next();
+  }
   const now = Date.now();
 
   if (voiceRateBuckets.size > 500) {
@@ -171,9 +174,12 @@ router.post("/speak", checkVoiceRateLimit, async (req, res) => {
       });
     }
 
-    const languageCode = language === "te-IN" ? "te-IN" : "en-IN";
+    const languageCode =
+      language === "hi-IN" ? "hi-IN" : language === "te-IN" ? "te-IN" : "en-IN";
     const speaker =
-      languageCode === "te-IN"
+      languageCode === "hi-IN"
+        ? (process.env.SARVAM_SPEAKER_HI || "simran_hi_assistant").trim()
+        : languageCode === "te-IN"
         ? (process.env.SARVAM_SPEAKER_TE || "kavitha_te_conversation").trim()
         : (process.env.SARVAM_SPEAKER_EN || "simran_en_customer").trim();
 

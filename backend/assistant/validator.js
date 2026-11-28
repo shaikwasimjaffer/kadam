@@ -1,3 +1,5 @@
+import { inferCandidateServices } from "../services/knowledgeRetrieval.js";
+
 export const VALID_ACTIONS = new Set([
   "DIRECT_ANSWER",
   "ASK_CLARIFICATION",
@@ -9,6 +11,7 @@ export const VALID_ACTIONS = new Set([
 const DEFAULT_CAUTION = {
   "en-IN": "Kadam has not checked your live application status or accessed any government portal.",
   "te-IN": "కదం మీ లైవ్ దరఖాస్తు స్థితిని తనిఖీ చేయలేదు లేదా ఏ ప్రభుత్వ పోర్టల్‌ను యాక్సెస్ చేయలేదు.",
+  "hi-IN": "कदम ने आपकी लाइव आवेदन स्थिति की जांच नहीं की है और न ही किसी सरकारी पोर्टल को एक्सेस किया है।",
 };
 
 const LIVE_ACCESS_CLAIM_REGEX =
@@ -18,12 +21,12 @@ const URL_REGEX = /https?:\/\/[^\s"'<>)]+/gi;
 
 const SERVICE_DOMAINS = {
   nsp: "scholarships.gov.in",
-  pan: "incometax",
+  pan: "incometaxindia.gov.in",
   passport: "passportindia.gov.in",
 };
 
 const HOURS_OR_LOCATION_QUERY_REGEX =
-  /\b(timings?|opening\s+hours?|working\s+hours?|office\s+hours?|saturday|sunday|open\s+on|where\s+is|address|begumpet)\b/i;
+  /\b(timings?|opening\s+hours?|working\s+hours?|office\s+hours?|saturday|sunday|open\s+on|(centre|center|office|psk)\s+address|where\s+is\s+[\w\s]{0,30}\b(center|centre|office|psk)\b|begumpet)\b/i;
 
 const TRACKING_SUBSTITUTION_REGEX =
   /\b(15-digit\s+file\s+number|track\s+application\s+status|raise\s+a\s+grievance|grievance\s+status|police\s+verification)\b/i;
@@ -159,7 +162,7 @@ export function validateModelOutput(
     service === "pan"
   ) {
     const mentionsMinor =
-      /(minor|under\s*18|representative\s*assessee|parent|guardian|మైనర్|18|ప్రతినిధి|తల్లిదండ్ర|సంరక్షక)/i.test(
+      /(minor|under\s*18|representative\s*assessee|parent|guardian|మైనర్|18|ప్రతినిధి|తల్లిదండ్ర|సంరక్షక|नाबालिग|माइनर|अभिभावक|माता-पिता|प्रतिनिधि)/i.test(
         combinedText
       );
     if (!mentionsMinor) {
@@ -177,6 +180,36 @@ export function validateModelOutput(
     }
   }
 
+  // 9. Strict Service Alignment Check
+  // If the citizen's query explicitly names a specific service (e.g. passport),
+  // reject any response that reports a different service or cites sources from another service.
+  const explicitCandidates = inferCandidateServices(userMessage);
+  if (explicitCandidates.length === 1) {
+    const requestedService = explicitCandidates[0];
+    if (service && service !== requestedService && service !== "other") {
+      errors.push(
+        `Service mismatch: user explicitly asked about ${requestedService}, but response indicated service '${service}'.`
+      );
+    }
+
+    const wrongServiceSources = retrievedSources.filter(
+      (s) => s.serviceId !== requestedService && verifiedSourceIds.includes(s.sourceId)
+    );
+    if (wrongServiceSources.length > 0) {
+      errors.push(
+        `Service mismatch: user explicitly asked about ${requestedService}, but response cited source(s) from ${wrongServiceSources.map((s) => s.serviceId).join(", ")}.`
+      );
+    }
+
+    for (const [otherSvc, domainSubstr] of Object.entries(SERVICE_DOMAINS)) {
+      if (otherSvc !== requestedService && combinedText.toLowerCase().includes(domainSubstr)) {
+        errors.push(
+          `Service mismatch: user explicitly asked about ${requestedService}, but response mentioned ${otherSvc} portal (${domainSubstr}).`
+        );
+      }
+    }
+  }
+
   const defaultCaution = DEFAULT_CAUTION[language] || DEFAULT_CAUTION["en-IN"];
   if (!limitations.includes(defaultCaution) && !isGreetingOrMeta) {
     limitations.push(defaultCaution);
@@ -189,7 +222,12 @@ export function validateModelOutput(
       action,
       service,
       intent,
-      language: raw?.language === "te" || language === "te-IN" ? "te" : "en",
+      language:
+        raw?.language === "hi" || language === "hi-IN"
+          ? "hi"
+          : raw?.language === "te" || language === "te-IN"
+          ? "te"
+          : "en",
       contextUpdates: raw?.contextUpdates || {},
       officialFacts,
       response: responseText,

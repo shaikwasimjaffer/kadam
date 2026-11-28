@@ -1,29 +1,35 @@
 import React from 'react';
 import type { SourceCitation } from '../services/api';
+import type { UIStrings } from '../i18n';
 
 interface SourceCardProps {
   source: SourceCitation;
+  strings: UIStrings;
 }
 
-export const SourceCard: React.FC<SourceCardProps> = ({ source }) => {
+export const SourceCard: React.FC<SourceCardProps> = ({ source, strings }) => {
   return (
-    <div className="source-card">
-      <div className="source-meta">
-        <span className="source-id-pill">{source.sourceId}</span>
-        <span className="source-verified">Verified {source.verifiedAt}</span>
+    <div className="source-citation-card">
+      <div className="source-citation-meta">
+        <span className="source-id-tag">{source.sourceId}</span>
+        {source.verifiedAt && (
+          <span className="source-verified-date">
+            {strings.verifiedOn} {source.verifiedAt}
+          </span>
+        )}
       </div>
-      <h4 className="source-title">{source.title}</h4>
-      <p className="source-department">{source.department}</p>
+      <h5 className="source-citation-title">{source.title}</h5>
+      <p className="source-citation-dept">{source.department}</p>
       {source.sourceSection && (
-        <p className="source-section-label">Section: {source.sourceSection}</p>
+        <p className="source-citation-section">{source.sourceSection}</p>
       )}
       <a
         href={source.officialUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="source-link"
+        className="source-external-link"
       >
-        Open Official Portal ↗
+        <span>{strings.openOfficialPortal}</span>
       </a>
     </div>
   );

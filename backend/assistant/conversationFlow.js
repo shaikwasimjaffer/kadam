@@ -1,19 +1,27 @@
 import {
+  DEFAULT_MAX_TURNS_PER_SESSION,
   MAX_TURNS_PER_SESSION,
   appendMessage,
+  getMaxSessionTurns,
   getSession,
   normalizeLanguage,
   updateSessionContext,
 } from "./sessionStore.js";
 import { orchestrateTurn } from "./orchestrator.js";
-import { isServiceActive } from "../services/knowledgeRetrieval.js";
+import {
+  getActiveServices,
+  inferCandidateServices,
+  isServiceActive,
+} from "../services/knowledgeRetrieval.js";
 
 const MAX_MESSAGE_LENGTH = 2000;
 
 export class AssistError extends Error {
-  constructor(statusCode, message) {
+  constructor(statusCode, message, code = null, details = {}) {
     super(message);
     this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
   }
 }
 
@@ -25,9 +33,23 @@ const ACTION_TO_STATE = {
   UNSUPPORTED_REQUEST: "UNSUPPORTED",
 };
 
+function redactPii(text) {
+  if (!text || typeof text !== "string") return text;
+  // Redact 12-digit Aadhaar numbers
+  let sanitized = text.replace(/\b\d{4}[ -]?\d{4}[ -]?\d{4}\b/g, "[AADHAAR REDACTED]");
+  // Redact OTPs (with or without 'is', e.g., 'otp 123456', 'otp is: 1234')
+  sanitized = sanitized.replace(/\b(otp|code|pin)(?:\s+is)?[:\s]+(\d{4,6})\b/gi, "$1 [OTP REDACTED]");
+  // Redact passwords and passcodes
+  sanitized = sanitized.replace(/\b(password|passcode|pwd)(?:\s+is)?[:\s]+\S+\b/gi, "$1 [PASSWORD REDACTED]");
+  return sanitized;
+}
+
 function mapSarvamError(err) {
   console.error("[Assist] Sarvam 105B error:", err?.status || "", err?.message || err);
   if (err instanceof AssistError) return err;
+  if (err?.status === 502 && err?.validationErrors) {
+    return new AssistError(502, err.message);
+  }
   if (err?.status === 503) {
     return new AssistError(
       503,
@@ -37,7 +59,8 @@ function mapSarvamError(err) {
   if (err?.status === 429) {
     return new AssistError(
       429,
-      "Sarvam 105B rate limit reached. Please wait a moment and try again."
+      "Sarvam 105B rate limit reached. Please wait a moment and try again.",
+      "SARVAM_RATE_LIMIT"
     );
   }
   if (err?.name === "TimeoutError" || err?.name === "AbortError") {
@@ -58,6 +81,7 @@ export async function processAssistTurn({
   message,
   language,
   serviceId,
+  inputType = "text",
   includeDebug = false,
   chatClient,
 }) {
@@ -78,10 +102,15 @@ export async function processAssistTurn({
     );
   }
 
-  if (session.turnCount >= MAX_TURNS_PER_SESSION) {
+  const maxSessionTurns = getMaxSessionTurns();
+  const currentUserMessages = session.conversation.filter((m) => m.role === "user").length;
+
+  if (currentUserMessages >= maxSessionTurns || session.turnCount >= maxSessionTurns) {
     throw new AssistError(
       429,
-      "Maximum turns reached for this session. Please start a new session."
+      `This conversation has reached the maximum limit of ${maxSessionTurns} user messages. Please start a new case to continue.`,
+      "SESSION_TURN_LIMIT_REACHED",
+      { maxTurns: maxSessionTurns, currentTurns: currentUserMessages }
     );
   }
 
@@ -92,27 +121,46 @@ export async function processAssistTurn({
     );
   }
 
-  if (language) {
-    session.language = normalizeLanguage(language);
+  const hasDevanagari = /[\u0900-\u097F]/.test(trimmedMessage);
+  const hasTeluguScript = /[\u0C00-\u0C7F]/.test(trimmedMessage);
+
+  if (hasDevanagari) {
+    session.language = "hi-IN";
+  } else if (hasTeluguScript) {
+    session.language = "te-IN";
+  } else if (language === "hi-IN" || language === "hi") {
+    session.language = "hi-IN";
+  } else if (language === "te-IN" || language === "te") {
+    session.language = "te-IN";
+  } else if (language === "en-IN" || language === "en") {
+    session.language = "en-IN";
+  } else {
+    session.language = "en-IN";
   }
 
+  const explicitCandidates = inferCandidateServices(trimmedMessage);
   const validSelectedService = serviceId && isServiceActive(serviceId) ? serviceId : null;
-  if (validSelectedService) {
+  if (validSelectedService && explicitCandidates.length === 0) {
     updateSessionContext(session, { service: validSelectedService });
   }
 
-  appendMessage(session, "user", trimmedMessage);
+  const safeMessage = redactPii(trimmedMessage);
+  appendMessage(session, "user", safeMessage);
   session.turnCount += 1;
 
   let orchestrated;
   try {
     orchestrated = await orchestrateTurn({
       session,
-      userMessage: trimmedMessage,
+      userMessage: safeMessage,
       selectedService: validSelectedService,
+      inputType,
       chatClient,
     });
   } catch (err) {
+    // Roll back uncompleted user turn on orchestration failure so session history remains clean for retry
+    session.conversation.pop();
+    session.turnCount = Math.max(0, session.turnCount - 1);
     throw mapSarvamError(err);
   }
 
