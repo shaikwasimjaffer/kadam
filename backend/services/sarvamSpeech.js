@@ -1,6 +1,6 @@
 const SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech";
 
-function prepareSpeechText(raw) {
+export function prepareSpeechText(raw) {
   if (!raw || typeof raw !== "string") return "";
   return raw
     .replace(/\*\*(.*?)\*\*/g, "$1")
@@ -23,15 +23,22 @@ function prepareSpeechText(raw) {
 export async function generateSpeech(text, languageCode, speaker) {
   const apiKey = (process.env.SARVAM_API_KEY || "").trim();
   if (!apiKey) {
-    throw new Error("SARVAM_API_KEY is not configured");
+    const err = new Error("SARVAM_API_KEY is not configured");
+    err.status = 503;
+    throw err;
   }
 
-  if (!text || text.length > 2500) {
-    throw new Error("Text must contain 1 to 2500 characters");
+  const speechText = prepareSpeechText(text);
+  if (!speechText || speechText.length > 2500) {
+    const err = new Error("Text must contain 1 to 2500 characters");
+    err.status = 400;
+    throw err;
   }
 
   if (!speaker) {
-    throw new Error("A valid voice speaker is required");
+    const err = new Error("A valid voice speaker is required");
+    err.status = 400;
+    throw err;
   }
 
   const response = await fetch(SARVAM_TTS_URL, {
@@ -42,7 +49,7 @@ export async function generateSpeech(text, languageCode, speaker) {
     },
     body: JSON.stringify({
       model: "bulbul:v4-flash",
-      text: prepareSpeechText(text),
+      text: speechText,
       language_code: languageCode,
       speaker,
       output_audio_codec: "mp3",

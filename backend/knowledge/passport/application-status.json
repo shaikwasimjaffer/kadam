@@ -2,11 +2,13 @@
   "sourceId": "PASS-001",
   "serviceId": "passport",
   "jurisdiction": "central",
+  "topic": "Passport Seva application status tracking, printing, and Speed Post dispatch",
   "issueTypes": ["pending", "procedure"],
   "title": "Passport Seva Application Status, Printing & Dispatch Tracking",
   "department": "Ministry of External Affairs (Passport Seva)",
   "officialUrl": "https://www.passportindia.gov.in/psp",
   "sourceSection": "Track Application Status & Speed Post Dispatch",
+  "publishedAt": null,
   "verifiedAt": "2026-11-27",
   "content": "To check your passport application progress, visit passportindia.gov.in/psp and open 'Track Application Status' using your 15-digit File Number and Date of Birth. Common stages: (1) 'Passport application is under review at Regional Passport Office' means RPO verification or document review is ongoing; (2) 'Passport has been printed / dispatched' means your booklet was handed over to India Post—check the Speed Post Tracking Number shown on your portal dashboard via India Post; (3) If Speed Post marked the booklet 'undelivered' or returned it to the RPO due to absence or address issues, submit a re-dispatch request with valid address proof at your jurisdictional RPO."
 }

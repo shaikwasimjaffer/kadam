@@ -5,40 +5,59 @@ import { getActiveServices } from "../services/knowledgeRetrieval.js";
 
 const router = Router();
 
-// Lightweight per-IP rate limiting for AI conversation turns (with periodic stale-entry pruning)
-const rateBuckets = new Map();
+// Lightweight per-IP rate limiting for AI conversation turns and session creation (with periodic stale-entry pruning)
 const RATE_WINDOW_MS = 60 * 1000;
-const MAX_REQUESTS_PER_WINDOW = 30;
+const MAX_TURN_REQUESTS_PER_WINDOW = 30;
+const MAX_SESSION_REQUESTS_PER_WINDOW = 30;
 
-function checkRateLimit(req, res, next) {
-  const ip = req.ip || "unknown";
-  if (process.env.NODE_ENV === "test" || ip === "127.0.0.1" || ip === "::1") {
-    return next();
-  }
-  const now = Date.now();
+function createRateLimiter({ maxRequests, errorMessage }) {
+  const buckets = new Map();
 
-  if (rateBuckets.size > 500) {
-    for (const [key, val] of rateBuckets.entries()) {
-      if (now - val.windowStart > RATE_WINDOW_MS) rateBuckets.delete(key);
+  return function rateLimitMiddleware(req, res, next) {
+    if (process.env.NODE_ENV === "test") {
+      return next();
     }
-  }
 
-  const entry = rateBuckets.get(ip);
+    const ip = req.ip || "unknown";
+    const now = Date.now();
 
-  if (!entry || now - entry.windowStart > RATE_WINDOW_MS) {
-    rateBuckets.set(ip, { windowStart: now, count: 1 });
+    if (buckets.size > 500) {
+      for (const [key, val] of buckets.entries()) {
+        if (now - val.windowStart > RATE_WINDOW_MS) buckets.delete(key);
+      }
+      if (buckets.size > 1000) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey) buckets.delete(oldestKey);
+      }
+    }
+
+    const entry = buckets.get(ip);
+
+    if (!entry || now - entry.windowStart > RATE_WINDOW_MS) {
+      buckets.set(ip, { windowStart: now, count: 1 });
+      return next();
+    }
+
+    if (entry.count >= maxRequests) {
+      return res.status(429).json({
+        error: errorMessage,
+      });
+    }
+
+    entry.count += 1;
     return next();
-  }
-
-  if (entry.count >= MAX_REQUESTS_PER_WINDOW) {
-    return res.status(429).json({
-      error: "Too many requests. Please wait a moment before sending another message.",
-    });
-  }
-
-  entry.count += 1;
-  return next();
+  };
 }
+
+const checkTurnRateLimit = createRateLimiter({
+  maxRequests: MAX_TURN_REQUESTS_PER_WINDOW,
+  errorMessage: "Too many requests. Please wait a moment before sending another message.",
+});
+
+const checkSessionRateLimit = createRateLimiter({
+  maxRequests: MAX_SESSION_REQUESTS_PER_WINDOW,
+  errorMessage: "Too many new sessions created. Please wait a moment before trying again.",
+});
 
 /**
  * GET /api/assist/services
@@ -59,7 +78,7 @@ router.get("/services", (req, res) => {
  * POST /api/assist/sessions
  * Starts a new guided civic-assistance conversation session.
  */
-router.post("/sessions", (req, res) => {
+router.post("/sessions", checkSessionRateLimit, (req, res) => {
   const { language } = req.body || {};
   const session = createSession(language);
   res.status(201).json({
@@ -73,7 +92,7 @@ router.post("/sessions", (req, res) => {
  * POST /api/assist/turn
  * Processes one user turn through Kadam's intake, retrieval, and grounded guidance flow.
  */
-router.post("/turn", checkRateLimit, async (req, res) => {
+router.post("/turn", checkTurnRateLimit, async (req, res) => {
   try {
     const { sessionId, message, language, serviceId, inputType } = req.body || {};
 

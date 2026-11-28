@@ -2,11 +2,13 @@
   "sourceId": "PAN-001",
   "serviceId": "pan",
   "jurisdiction": "central",
+  "topic": "PAN application status tracking via Protean acknowledgement number and UTIITSL coupon number",
   "issueTypes": ["pending", "procedure"],
   "title": "Checking PAN Application Status (Protean Acknowledgement vs UTIITSL Coupon Number)",
   "department": "Income Tax Department of India",
   "officialUrl": "https://www.incometaxindia.gov.in/en/pan",
   "sourceSection": "PAN Application & Status Tracking Channels",
+  "publishedAt": null,
   "verifiedAt": "2026-11-27",
   "content": "The Income Tax Department routes PAN applications and tracking through two authorized service providers: Protean (formerly NSDL) and UTIITSL. Which tracking number you need depends on where you applied: (1) If you applied through Protean (tin.tin.proteantech.in), use your 15-digit Acknowledgement Number under 'PAN - New / Change Request' to check whether the application is under processing, awaiting discrepancy clarification, or dispatched; (2) If you applied through UTIITSL (trackpan.utiitsl.com), use your Application Coupon Number (or existing PAN with Date of Birth) to view status. Kadam cannot look up live PAN records—always check directly on the authorized portal shown on incometaxindia.gov.in/en/pan. For tracking assistance, call the TIN Call Center (020-27218080) or Aaykar Sampark Kendra (1800-180-1961)."
 }

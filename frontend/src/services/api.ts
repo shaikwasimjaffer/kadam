@@ -123,13 +123,38 @@ export async function fetchActiveServices(): Promise<ServiceCatalogItem[]> {
   return data.services || [];
 }
 
+const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB Saaras v4 REST limit
+
+function getAudioExtension(mimeType: string): string {
+  const normalized = (mimeType || '').toLowerCase();
+  if (normalized.includes('ogg')) return 'ogg';
+  if (normalized.includes('mp4') || normalized.includes('m4a')) return 'm4a';
+  if (normalized.includes('wav')) return 'wav';
+  if (normalized.includes('mpeg') || normalized.includes('mp3')) return 'mp3';
+  if (normalized.includes('aac')) return 'aac';
+  if (normalized.includes('flac')) return 'flac';
+  if (normalized.includes('webm')) return 'webm';
+  if (normalized.includes('opus')) return 'opus';
+  return 'webm';
+}
+
 export async function transcribeAudio(
   audioBlob: Blob,
   languageMode: SttLanguageMode
 ): Promise<TranscribeResponse> {
+  if (!audioBlob || audioBlob.size === 0) {
+    throw new ApiError(400, 'No audio was captured. Please record your message and try again.');
+  }
+  if (audioBlob.size > MAX_AUDIO_UPLOAD_BYTES) {
+    throw new ApiError(
+      413,
+      'Recording exceeds the 10 MB upload limit. Please record a shorter message (under 30 seconds).'
+    );
+  }
+
   const formData = new FormData();
-  const extension = audioBlob.type.includes('mp4') ? 'm4a' : 'webm';
-  formData.append('audio', audioBlob, `kadam_citizen_voice.${extension}`);
+  const extension = getAudioExtension(audioBlob.type);
+  formData.append('audio', audioBlob, `recording.${extension}`);
   if (languageMode !== 'auto') {
     formData.append('language_code', languageMode);
   }

@@ -11,6 +11,16 @@ interface AudioPlayerProps {
 let activeGlobalAudio: HTMLAudioElement | null = null;
 let activeGlobalSetState: ((st: 'idle' | 'loading' | 'playing' | 'paused') => void) | null = null;
 
+function sliceSafeUtf16(input: string, maxUnits: number): string {
+  if (input.length <= maxUnits) return input;
+  let end = maxUnits;
+  const code = input.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) {
+    end -= 1;
+  }
+  return input.slice(0, end);
+}
+
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   text,
   language,
@@ -51,8 +61,17 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       }
       activeGlobalAudio = audioRef.current;
       activeGlobalSetState = setState;
-      await audioRef.current.play();
-      setState('playing');
+      try {
+        await audioRef.current.play();
+        setState('playing');
+      } catch {
+        setState('idle');
+        setHasError(true);
+        if (activeGlobalAudio === audioRef.current) {
+          activeGlobalAudio = null;
+          activeGlobalSetState = null;
+        }
+      }
       return;
     }
 
@@ -63,7 +82,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
       if (!src) {
         setState('loading');
-        const truncated = text.slice(0, 2400);
+        const truncated = sliceSafeUtf16(text, 2400);
         const res = await synthesizeSpeech(truncated, language);
         src = `data:audio/mpeg;base64,${res.audioBase64}`;
         cachedSrcRef.current = src;
@@ -91,6 +110,10 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       audio.onerror = () => {
         setState('idle');
         setHasError(true);
+        if (activeGlobalAudio === audio) {
+          activeGlobalAudio = null;
+          activeGlobalSetState = null;
+        }
       };
 
       await audio.play();
@@ -98,6 +121,10 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     } catch {
       setState('idle');
       setHasError(true);
+      if (activeGlobalAudio === audioRef.current) {
+        activeGlobalAudio = null;
+        activeGlobalSetState = null;
+      }
     }
   };
 

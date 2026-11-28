@@ -2,11 +2,13 @@
   "sourceId": "PAN-003",
   "serviceId": "pan",
   "jurisdiction": "central",
+  "topic": "PAN data correction after allotment, name or date of birth updates, and authorized portals",
   "issueTypes": ["procedure", "document_problem"],
   "title": "PAN Correction After Allotment & Authorized Portals",
   "department": "Income Tax Department of India",
   "officialUrl": "https://www.incometaxindia.gov.in/en/pan",
   "sourceSection": "Changes or Correction in Existing PAN Data",
+  "publishedAt": null,
   "verifiedAt": "2026-11-27",
   "content": "If your PAN card has already been allotted and contains an error (such as wrong spelling, father's name, date of birth, photo, or signature), do not apply for a second new PAN (holding more than one PAN is not permitted). Instead: (1) Visit the official PAN services links listed on incometaxindia.gov.in/en/pan to open either the Protean or UTIITSL portal; (2) Choose 'Changes or Correction in Existing PAN Data / Reprint of PAN Card'; (3) Enter your existing 10-character PAN and select only the fields that need updating, ensuring all spellings match your Aadhaar and supporting proofs; (4) Submit supporting documents online (e-KYC/e-Sign) or physically as instructed by the portal."
 }

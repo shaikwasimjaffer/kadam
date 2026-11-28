@@ -38,31 +38,5 @@
       "procedure"
     ],
     "status": "active"
-  },
-  {
-    "id": "income_certificate",
-    "name": "Income Certificate",
-    "jurisdiction": "state",
-    "supportedIssues": [
-      "application_rejection",
-      "application_returned",
-      "document_problem",
-      "pending",
-      "procedure"
-    ],
-    "status": "planned"
-  },
-  {
-    "id": "caste_certificate",
-    "name": "Caste Certificate",
-    "jurisdiction": "state",
-    "supportedIssues": [
-      "application_rejection",
-      "application_returned",
-      "document_problem",
-      "pending",
-      "procedure"
-    ],
-    "status": "planned"
   }
 ]

@@ -10,7 +10,6 @@ import {
 import { orchestrateTurn } from "./orchestrator.js";
 import {
   getActiveServices,
-  inferCandidateServices,
   isServiceActive,
 } from "../services/knowledgeRetrieval.js";
 
@@ -35,12 +34,48 @@ const ACTION_TO_STATE = {
 
 function redactPii(text) {
   if (!text || typeof text !== "string") return text;
+  let sanitized = text;
+  // Redact context-tagged bank account numbers (9-18 digits) before unlabelled digit patterns
+  sanitized = sanitized.replace(
+    /\b((?:bank\s+)?(?:account|a\/c|acct)(?:\s+(?:number|no\.?|#))?(?:\s+is)?[:\s#-]*)(\d(?:[ -]?\d){8,17})\b/gi,
+    (full, prefix, digits) => {
+      const count = digits.replace(/\D/g, "").length;
+      return count >= 9 && count <= 18 ? `${prefix}[BANK ACCOUNT REDACTED]` : full;
+    }
+  );
+  // Redact IFSC codes (4 letters + 0 + 6 alphanumeric)
+  sanitized = sanitized.replace(/\b[A-Z]{4}0[A-Z0-9]{6}\b/gi, "[IFSC REDACTED]");
+  // Redact 16-digit payment card numbers or 13-19 digit numbers in card context,
+  // while preserving 15-digit PAN acknowledgement / file / tracking / reference numbers.
+  sanitized = sanitized.replace(
+    /\b\d{4}(?:[ -]?\d+){2,4}\b|\b\d{13,19}\b/g,
+    (match, offset, fullStr) => {
+      const digitsOnly = match.replace(/\D/g, "");
+      if (digitsOnly.length < 13 || digitsOnly.length > 19) return match;
+      const preceding = fullStr.slice(Math.max(0, offset - 60), offset);
+      const hasCardContext = /\b(?:card|debit|credit|visa|mastercard|rupay|amex|atm)\b/i.test(
+        preceding
+      );
+      const isNonCardRefContext =
+        /\b(?:acknowledg(?:e)?ment|ack|file|application|app|tracking|track|reference|ref|coupon|token|urn|arn|srn)(?:\s+(?:id|no\.?|number|#))?(?:\s+is)?[:\s#-]*$/i.test(
+          preceding
+        );
+      if (isNonCardRefContext && !hasCardContext) return match;
+      if (digitsOnly.length === 16 || hasCardContext) {
+        return "[CARD REDACTED]";
+      }
+      return match;
+    }
+  );
   // Redact 12-digit Aadhaar numbers
-  let sanitized = text.replace(/\b\d{4}[ -]?\d{4}[ -]?\d{4}\b/g, "[AADHAAR REDACTED]");
+  sanitized = sanitized.replace(/\b\d{4}[ -]?\d{4}[ -]?\d{4}\b/g, "[AADHAAR REDACTED]");
   // Redact OTPs (with or without 'is', e.g., 'otp 123456', 'otp is: 1234')
   sanitized = sanitized.replace(/\b(otp|code|pin)(?:\s+is)?[:\s]+(\d{4,6})\b/gi, "$1 [OTP REDACTED]");
-  // Redact passwords and passcodes
-  sanitized = sanitized.replace(/\b(password|passcode|pwd)(?:\s+is)?[:\s]+\S+\b/gi, "$1 [PASSWORD REDACTED]");
+  // Redact passwords and passcodes (including trailing special symbols like '!' while keeping clause punctuation)
+  sanitized = sanitized.replace(
+    /\b(password|passcode|pwd)(?:\s+is)?[:\s]+\S+?(?=[.,;:]?(?:\s|$))/gi,
+    "$1 [PASSWORD REDACTED]"
+  );
   return sanitized;
 }
 
@@ -121,6 +156,15 @@ export async function processAssistTurn({
     );
   }
 
+  const snapshot = {
+    language: session.language,
+    context: structuredClone(session.context),
+    conversationLength: session.conversation.length,
+    turnCount: session.turnCount,
+    state: session.state,
+    updatedAt: session.updatedAt,
+  };
+
   const hasDevanagari = /[\u0900-\u097F]/.test(trimmedMessage);
   const hasTeluguScript = /[\u0C00-\u0C7F]/.test(trimmedMessage);
 
@@ -135,16 +179,13 @@ export async function processAssistTurn({
   } else if (language === "en-IN" || language === "en") {
     session.language = "en-IN";
   } else {
-    session.language = "en-IN";
+    session.language = session.language || "en-IN";
   }
 
-  const explicitCandidates = inferCandidateServices(trimmedMessage);
   const validSelectedService = serviceId && isServiceActive(serviceId) ? serviceId : null;
-  if (validSelectedService && explicitCandidates.length === 0) {
-    updateSessionContext(session, { service: validSelectedService });
-  }
 
   const safeMessage = redactPii(trimmedMessage);
+  const userMessageIndex = session.conversation.length;
   appendMessage(session, "user", safeMessage);
   session.turnCount += 1;
 
@@ -158,13 +199,26 @@ export async function processAssistTurn({
       chatClient,
     });
   } catch (err) {
-    // Roll back uncompleted user turn on orchestration failure so session history remains clean for retry
-    session.conversation.pop();
-    session.turnCount = Math.max(0, session.turnCount - 1);
+    // Atomic rollback of all turn mutations on orchestration failure so session state remains clean for retry
+    session.language = snapshot.language;
+    session.context = snapshot.context;
+    session.conversation.length = snapshot.conversationLength;
+    session.turnCount = snapshot.turnCount;
+    session.state = snapshot.state;
+    session.updatedAt = snapshot.updatedAt;
     throw mapSarvamError(err);
   }
 
   const { output, citedSources, debugInfo } = orchestrated;
+
+  if (output.service === null && session.context.service !== null) {
+    session.context.service = null;
+    session.context.issue = null;
+    session.context.applicationStage = null;
+    session.context.applicationType = null;
+    session.context.applicantAgeCategory = null;
+    session.context.location = null;
+  }
 
   updateSessionContext(session, {
     service: output.service,
@@ -180,6 +234,21 @@ export async function processAssistTurn({
     : output.response;
 
   appendMessage(session, "assistant", assistantText);
+
+  const turnMeta = {
+    action: output.action,
+    service: output.service || null,
+    intent: output.intent || null,
+    retrievalCount: debugInfo?.retrievalCount ?? citedSources.length,
+  };
+  const userMessageEntry = session.conversation[userMessageIndex];
+  if (userMessageEntry && userMessageEntry.role === "user") {
+    userMessageEntry.turnMeta = turnMeta;
+  }
+  const assistantMessageEntry = session.conversation[session.conversation.length - 1];
+  if (assistantMessageEntry && assistantMessageEntry.role === "assistant") {
+    assistantMessageEntry.turnMeta = turnMeta;
+  }
 
   // Build structured guidance card payload when applicable
   const isClarificationOnly =

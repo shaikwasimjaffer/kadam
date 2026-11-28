@@ -19,8 +19,49 @@ import { ChatMessage, type ConversationItem } from './components/ChatMessage';
 interface PendingTranscript {
   text: string;
   languageName: string;
-  languageCode: string;
+  languageCode: SupportedLanguage;
   probability: number;
+}
+
+const UI_LANGUAGE_STORAGE_KEY = 'kadam_ui_language';
+
+function isSupportedLanguage(val: unknown): val is SupportedLanguage {
+  return val === 'en-IN' || val === 'te-IN' || val === 'hi-IN';
+}
+
+function loadSavedUiLanguage(): SupportedLanguage {
+  try {
+    const saved = window.localStorage.getItem(UI_LANGUAGE_STORAGE_KEY);
+    if (isSupportedLanguage(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access errors (private mode / blocked storage)
+  }
+  return 'en-IN';
+}
+
+function resolveSupportedVoiceLanguage(
+  languageCode: string | undefined,
+  transcriptText: string,
+  fallbackLanguage: SupportedLanguage
+): SupportedLanguage {
+  if (isSupportedLanguage(languageCode)) {
+    return languageCode;
+  }
+  if (/[\u0900-\u097F]/.test(transcriptText)) {
+    return 'hi-IN';
+  }
+  if (/[\u0C00-\u0C7F]/.test(transcriptText)) {
+    return 'te-IN';
+  }
+  return fallbackLanguage;
+}
+
+function getLanguageDisplayLabel(lang: SupportedLanguage): string {
+  if (lang === 'hi-IN') return 'Hindi';
+  if (lang === 'te-IN') return 'Telugu';
+  return 'English';
 }
 
 function formatServiceDisplayName(serviceId: string | null | undefined, strings: UIStrings): string | null {
@@ -41,9 +82,17 @@ function formatIssueDisplayName(issue: string | null | undefined): string | null
 }
 
 export const App: React.FC = () => {
-  // Citizen-selected interface language: defaults to English, can be toggled to Telugu or Hindi
-  const [uiLanguage, setUiLanguage] = useState<SupportedLanguage>('en-IN');
+  // Citizen-selected interface language: defaults to English, persisted safely in localStorage
+  const [uiLanguage, setUiLanguage] = useState<SupportedLanguage>(loadSavedUiLanguage);
   const strings = STRINGS[uiLanguage];
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, uiLanguage);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [uiLanguage]);
 
   const [selectedService, setSelectedService] = useState<SupportedServiceId | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -102,17 +151,16 @@ export const App: React.FC = () => {
 
   const handleTranscribed = (res: TranscribeResponse) => {
     setErrorMessage(null);
-    const langLabel =
-      res.language_code === 'hi-IN'
-        ? 'Hindi'
-        : res.language_code === 'te-IN'
-        ? 'Telugu'
-        : res.language_name || 'English';
+    const resolvedLang = resolveSupportedVoiceLanguage(
+      res.language_code,
+      res.transcript,
+      uiLanguage
+    );
 
     setPendingTranscript({
       text: res.transcript,
-      languageName: langLabel,
-      languageCode: res.language_code,
+      languageName: getLanguageDisplayLabel(resolvedLang),
+      languageCode: resolvedLang,
       probability: res.confidence,
     });
   };
@@ -240,13 +288,11 @@ export const App: React.FC = () => {
     if (!pendingTranscript) return;
     const confirmedText = pendingTranscript.text.trim();
     if (!confirmedText) return;
-    const confirmedLang = (
-      pendingTranscript.languageCode === 'hi-IN'
-        ? 'hi-IN'
-        : pendingTranscript.languageCode === 'te-IN'
-        ? 'te-IN'
-        : 'en-IN'
-    ) as SupportedLanguage;
+    const confirmedLang = resolveSupportedVoiceLanguage(
+      pendingTranscript.languageCode,
+      confirmedText,
+      uiLanguage
+    );
     setPendingTranscript(null);
     await submitMessageToKadam(confirmedText, 'voice', confirmedLang);
   };

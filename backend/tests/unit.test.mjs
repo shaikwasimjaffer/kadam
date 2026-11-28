@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   getActiveServices,
+  getServiceCatalog,
   inferCandidateServices,
   isExplicitlyUnsupportedService,
   loadAllKnowledgeSources,
@@ -10,6 +11,7 @@ import {
 import { validateModelOutput } from "../assistant/validator.js";
 import { processAssistTurn } from "../assistant/conversationFlow.js";
 import { createSession, getMaxSessionTurns } from "../assistant/sessionStore.js";
+import { generateChatCompletionWithMeta } from "../services/sarvamChat.js";
 
 function makeMockChatClient(responder) {
   const calls = [];
@@ -670,10 +672,11 @@ test("Test T: Multi-turn trilingual conversation switches dynamically between Hi
   });
   assert.equal(res2.language, "te-IN");
 
-  // Turn 3: Switch to English
+  // Turn 3: Switch to English (explicit language matching frontend/src/App.tsx contract)
   const res3 = await processAssistTurn({
     sessionId: sess.sessionId,
     message: "How do I schedule an appointment for passport?",
+    language: "en-IN",
     chatClient: client,
   });
   assert.equal(res3.language, "en-IN");
@@ -683,6 +686,11 @@ test("Test T: Multi-turn trilingual conversation switches dynamically between Hi
 });
 
 test("Test U: Zero-evidence Hindi queries do not produce fabricated guidance", async () => {
+  const directDocs = retrieveSources({
+    query: "बेगमपेट पासपोर्ट केंद्र किस समय खुलता है?",
+  });
+  assert.deepEqual(directDocs, []);
+
   const sess = createSession("hi-IN");
   const { client, calls } = makeMockChatClient(() => ({
     action: "INSUFFICIENT_EVIDENCE",
@@ -697,10 +705,13 @@ test("Test U: Zero-evidence Hindi queries do not produce fabricated guidance", a
   const res = await processAssistTurn({
     sessionId: sess.sessionId,
     message: "बेगमपेट पासपोर्ट केंद्र किस समय खुलता है?",
+    includeDebug: true,
     chatClient: client,
   });
 
   assert.equal(calls.length, 1);
+  assert.equal(res.debug.retrievalCount, 0);
+  assert.deepEqual(res.debug.retrievedDocIds, []);
   assert.equal(res.action, "INSUFFICIENT_EVIDENCE");
   assert.equal(res.language, "hi-IN");
   assert.equal(res.sources.length, 0);
@@ -835,6 +846,661 @@ test("Test AA: Telugu passport spelling variations (పాస్‌పోర్�
   const c2 = inferCandidateServices("పాస్‌పోర్టు ఎలా దరఖాస్తు చేసుకోవాలి?");
   assert.deepEqual(c1, ["passport"]);
   assert.deepEqual(c2, ["passport"]);
+});
+
+test("Test AB (D1): Atomic rollback of language, context, conversation, and turnCount on 429 and 502 errors", async () => {
+  const sess = createSession("hi-IN");
+  const { client: okClient } = makeMockChatClient(() => ({
+    action: "PROVIDE_PARTIAL_GUIDANCE",
+    service: "nsp",
+    intent: "scholarship_pending",
+    language: "hi",
+    contextUpdates: {
+      issue: "pending",
+      applicationStage: "institute_verification",
+      location: "Hyderabad",
+    },
+    officialFacts: ["NSP applications go through Institute Nodal Officer verification."],
+    response: "कृपया पोर्टल पर जांच करें।",
+    steps: ["scholarships.gov.in/Students पर लॉगिन करें।"],
+    follow_up_question: "क्या यह फ्रेश आवेदन है?",
+    sources: ["NSP-001"],
+  }));
+
+  await processAssistTurn({
+    sessionId: sess.sessionId,
+    message: "मेरा स्कॉलरशिप आवेदन पेंडिंग है।",
+    chatClient: okClient,
+  });
+
+  const beforeSnapshot = {
+    language: sess.language,
+    context: structuredClone(sess.context),
+    conversationLength: sess.conversation.length,
+    turnCount: sess.turnCount,
+    state: sess.state,
+  };
+  assert.equal(beforeSnapshot.language, "hi-IN");
+  assert.equal(beforeSnapshot.context.service, "nsp");
+  assert.equal(beforeSnapshot.context.issue, "pending");
+  assert.equal(beforeSnapshot.turnCount, 1);
+  assert.equal(beforeSnapshot.conversationLength, 2);
+
+  // Attempt failing turn with explicit language change (te-IN) and topic switch (passport) -> throws 429
+  const rateLimitClient = async () => {
+    const err = new Error("Too Many Requests");
+    err.status = 429;
+    throw err;
+  };
+
+  await assert.rejects(
+    () =>
+      processAssistTurn({
+        sessionId: sess.sessionId,
+        message: "How do I apply for a passport?",
+        language: "te-IN",
+        serviceId: "pan",
+        chatClient: rateLimitClient,
+      }),
+    (err) => err.statusCode === 429 && err.code === "SARVAM_RATE_LIMIT"
+  );
+
+  assert.equal(sess.language, beforeSnapshot.language);
+  assert.deepEqual(sess.context, beforeSnapshot.context);
+  assert.equal(sess.conversation.length, beforeSnapshot.conversationLength);
+  assert.equal(sess.turnCount, beforeSnapshot.turnCount);
+  assert.equal(sess.state, beforeSnapshot.state);
+
+  // Attempt failing turn with Telugu script and serviceId mutation -> throws 502
+  const serverErrorClient = async () => {
+    const err = new Error("Bad Gateway");
+    err.status = 502;
+    throw err;
+  };
+
+  await assert.rejects(
+    () =>
+      processAssistTurn({
+        sessionId: sess.sessionId,
+        message: "నా పాన్ కార్డ్ స్టేటస్ ఎలా చూడాలి?",
+        serviceId: "pan",
+        chatClient: serverErrorClient,
+      }),
+    (err) => err.statusCode === 502 && /Sarvam 105B/i.test(err.message)
+  );
+
+  assert.equal(sess.language, beforeSnapshot.language);
+  assert.deepEqual(sess.context, beforeSnapshot.context);
+  assert.equal(sess.conversation.length, beforeSnapshot.conversationLength);
+  assert.equal(sess.turnCount, beforeSnapshot.turnCount);
+  assert.equal(sess.state, beforeSnapshot.state);
+});
+
+test("Test AC (D2): Omitted language preserves existing te-IN or hi-IN session language for Latin-script/transliterated input", async () => {
+  const teSess = createSession("te-IN");
+  const { client: teClient, calls: teCalls } = makeMockChatClient(() => ({
+    action: "DIRECT_ANSWER",
+    service: "pan",
+    intent: "pan_status",
+    language: "te",
+    officialFacts: ["Protean లేదా UTIITSL పోర్టల్‌లో PAN స్థితిని ట్రాక్ చేయవచ్చు."],
+    response: "మీరు Protean లేదా UTIITSL ద్వారా మీ పాన్ స్టేటస్ చూడవచ్చు.",
+    sources: ["PAN-001"],
+  }));
+
+  const teRes = await processAssistTurn({
+    sessionId: teSess.sessionId,
+    message: "Naa PAN card status ela telusukovali?",
+    chatClient: teClient,
+  });
+
+  assert.equal(teRes.language, "te-IN");
+  assert.equal(teSess.language, "te-IN");
+  assert.match(teCalls[0][0].content, /తెలుగు/);
+
+  const hiSess = createSession("hi-IN");
+  const { client: hiClient, calls: hiCalls } = makeMockChatClient(() => ({
+    action: "DIRECT_ANSWER",
+    service: "nsp",
+    intent: "scholarship_status",
+    language: "hi",
+    officialFacts: ["NSP पोर्टल पर आवेदन स्थिति देख सकते हैं।"],
+    response: "आप scholarships.gov.in/Students पर अपना स्टेटस देख सकते हैं।",
+    sources: ["NSP-001"],
+  }));
+
+  const hiRes = await processAssistTurn({
+    sessionId: hiSess.sessionId,
+    message: "Mera scholarship status kaise check karu?",
+    language: "",
+    chatClient: hiClient,
+  });
+
+  assert.equal(hiRes.language, "hi-IN");
+  assert.equal(hiSess.language, "hi-IN");
+  assert.match(hiCalls[0][0].content, /हिन्दी/);
+});
+
+test("Test AD (D3): Attempt-1 malformed JSON / empty output triggers 1 controlled repair retry without consuming a second user turn", async () => {
+  // 1. Verify sarvamChat.js tags malformed JSON, empty content, and non-object JSON with isModelOutputError=true
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = process.env.SARVAM_API_KEY;
+  process.env.SARVAM_API_KEY = "test-offline-key";
+  try {
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: "{not valid json" } }] }),
+    });
+    await assert.rejects(
+      () => generateChatCompletionWithMeta([{ role: "user", content: "hi" }]),
+      (err) => err.status === 502 && err.isModelOutputError === true && err.rawContent === "{not valid json"
+    );
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: "   " } }] }),
+    });
+    await assert.rejects(
+      () => generateChatCompletionWithMeta([{ role: "user", content: "hi" }]),
+      (err) => err.status === 502 && err.isModelOutputError === true
+    );
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: "[1, 2, 3]" } }] }),
+    });
+    await assert.rejects(
+      () => generateChatCompletionWithMeta([{ role: "user", content: "hi" }]),
+      (err) => err.status === 502 && err.isModelOutputError === true
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalApiKey === undefined) {
+      delete process.env.SARVAM_API_KEY;
+    } else {
+      process.env.SARVAM_API_KEY = originalApiKey;
+    }
+  }
+
+  // 2. Malformed JSON on Attempt 1 recovers via single repair retry without extra turn
+  const sess = createSession("en-IN");
+  const retryPrompts = [];
+  let attempt = 0;
+  const malformedThenOkClient = async (messages) => {
+    attempt += 1;
+    retryPrompts.push(messages);
+    if (attempt === 1) {
+      const err = new Error("Sarvam returned invalid JSON (length=14)");
+      err.status = 502;
+      err.isModelOutputError = true;
+      err.rawContent = "{broken: json";
+      throw err;
+    }
+    return {
+      parsed: {
+        action: "DIRECT_ANSWER",
+        service: "pan",
+        intent: "pan_status",
+        language: "en",
+        response: "Track your PAN status on tin.tin.proteantech.in or trackpan.utiitsl.com.",
+        sources: ["PAN-001"],
+      },
+      requestId: "repair-ok",
+      model: "sarvam-105b-conversations",
+      latencyMs: 4,
+    };
+  };
+
+  const res = await processAssistTurn({
+    sessionId: sess.sessionId,
+    message: "How do I track my PAN application status?",
+    includeDebug: true,
+    chatClient: malformedThenOkClient,
+  });
+
+  assert.equal(attempt, 2);
+  assert.equal(sess.turnCount, 1);
+  assert.equal(sess.conversation.filter((m) => m.role === "user").length, 1);
+  assert.equal(res.debug.responseModified, true);
+  assert.equal(res.action, "DIRECT_ANSWER");
+  assert.match(retryPrompts[1][retryPrompts[1].length - 1].content, /valid JSON/i);
+
+  // 3. Empty output on Attempt 1 + Attempt 2 also malformed rolls back atomically with 502
+  const sessFail = createSession("en-IN");
+  let failAttempts = 0;
+  const doubleOutputFailClient = async () => {
+    failAttempts += 1;
+    const err = new Error("Sarvam returned an empty response");
+    err.status = 502;
+    err.isModelOutputError = true;
+    err.rawContent = "";
+    throw err;
+  };
+
+  await assert.rejects(
+    () =>
+      processAssistTurn({
+        sessionId: sessFail.sessionId,
+        message: "How to track PAN status?",
+        chatClient: doubleOutputFailClient,
+      }),
+    (err) => err.statusCode === 502 && /invalid JSON/i.test(err.message)
+  );
+  assert.equal(failAttempts, 2);
+  assert.equal(sessFail.turnCount, 0);
+  assert.equal(sessFail.conversation.length, 0);
+});
+
+test("Test AE (D4): Official URLs from KB document content pass validation while unretrieved URLs fail", () => {
+  const allDocs = loadAllKnowledgeSources();
+  const nsp003 = allDocs.find((d) => d.sourceId === "NSP-003");
+  const pan001 = allDocs.find((d) => d.sourceId === "PAN-001");
+  const pass004 = allDocs.find((d) => d.sourceId === "PASS-004");
+  assert.ok(nsp003 && pan001 && pass004);
+
+  const nspCheck = validateModelOutput(
+    {
+      action: "DIRECT_ANSWER",
+      service: "nsp",
+      intent: "scholarship_rejected",
+      response: "Compare scheme guidelines on https://scholarships.gov.in and check status at https://scholarships.gov.in/Students.",
+      sources: ["NSP-003"],
+    },
+    [nsp003],
+    { userMessage: "My scholarship was rejected." }
+  );
+  assert.equal(nspCheck.valid, true);
+
+  const panCheck = validateModelOutput(
+    {
+      action: "DIRECT_ANSWER",
+      service: "pan",
+      intent: "pan_status",
+      response: "Track status at https://tin.tin.proteantech.in or https://trackpan.utiitsl.com.",
+      sources: ["PAN-001"],
+    },
+    [pan001],
+    { userMessage: "How to track PAN status?" }
+  );
+  assert.equal(panCheck.valid, true);
+
+  const passCheck = validateModelOutput(
+    {
+      action: "DIRECT_ANSWER",
+      service: "passport",
+      intent: "fresh_passport",
+      response: "Register at https://passportindia.gov.in/psp to apply.",
+      sources: ["PASS-004"],
+    },
+    [pass004],
+    { userMessage: "How to apply for a fresh passport?" }
+  );
+  assert.equal(passCheck.valid, true);
+
+  // Unretrieved URLs must be rejected
+  const unretrievedSameDomain = validateModelOutput(
+    {
+      action: "DIRECT_ANSWER",
+      service: "passport",
+      intent: "fresh_passport",
+      response: "Check https://passportindia.gov.in/nonexistent-page for details.",
+      sources: ["PASS-004"],
+    },
+    [pass004],
+    { userMessage: "How to apply for a fresh passport?" }
+  );
+  assert.equal(unretrievedSameDomain.valid, false);
+  assert.ok(unretrievedSameDomain.errors.some((e) => e.includes("Unverified URL")));
+
+  const unretrievedExternal = validateModelOutput(
+    {
+      action: "DIRECT_ANSWER",
+      service: "pan",
+      intent: "pan_status",
+      response: "Visit https://scholarships.gov.in or https://unofficial-helper.example.com for PAN tracking.",
+      sources: ["PAN-001"],
+    },
+    [pan001],
+    { userMessage: "How to track PAN status?" }
+  );
+  assert.equal(unretrievedExternal.valid, false);
+  assert.ok(unretrievedExternal.errors.some((e) => e.includes("Unverified URL")));
+});
+
+test("Test AF (D5): Hindi and Telugu fabricated live-access claims and timings-to-tracking substitutions are rejected", () => {
+  const allDocs = loadAllKnowledgeSources();
+  const nsp001 = allDocs.find((d) => d.sourceId === "NSP-001");
+  const pan001 = allDocs.find((d) => d.sourceId === "PAN-001");
+
+  // Hindi live-access claim
+  const hiLive = validateModelOutput(
+    {
+      action: "DIRECT_ANSWER",
+      service: "nsp",
+      intent: "scholarship_status",
+      language: "hi",
+      response: "मैंने आपकी लाइव आवेदन स्थिति की जांच कर ली है और आपका आवेदन स्वीकृत है।",
+      sources: ["NSP-001"],
+    },
+    [nsp001],
+    { userMessage: "मेरा स्कॉलरशिप स्टेटस क्या है?", language: "hi-IN" }
+  );
+  assert.equal(hiLive.valid, false);
+  assert.ok(hiLive.errors.some((e) => e.includes("live portal access")));
+
+  // Telugu live-access claim
+  const teLive = validateModelOutput(
+    {
+      action: "DIRECT_ANSWER",
+      service: "pan",
+      intent: "pan_status",
+      language: "te",
+      response: "నేను మీ లైవ్ దరఖాస్తు స్థితిని తనిఖీ చేశాను.",
+      sources: ["PAN-001"],
+    },
+    [pan001],
+    { userMessage: "నా పాన్ స్టేటస్ ఏమిటి?", language: "te-IN" }
+  );
+  assert.equal(teLive.valid, false);
+  assert.ok(teLive.errors.some((e) => e.includes("live portal access")));
+
+  // Hindi timings-to-tracking substitution
+  const hiSub = validateModelOutput(
+    {
+      action: "INSUFFICIENT_EVIDENCE",
+      service: "passport",
+      intent: "office_hours",
+      language: "hi",
+      response: "अपने 15-अंकीय फाइल नंबर से आवेदन की स्थिति ट्रैक करें।",
+      sources: [],
+    },
+    [],
+    { userMessage: "बेगमपेट पासपोर्ट केंद्र किस समय खुलता है?", language: "hi-IN" }
+  );
+  assert.equal(hiSub.valid, false);
+  assert.ok(hiSub.errors.some((e) => e.includes("Irrelevant answer")));
+
+  // Telugu timings-to-tracking substitution
+  const teSub = validateModelOutput(
+    {
+      action: "INSUFFICIENT_EVIDENCE",
+      service: "passport",
+      intent: "office_hours",
+      language: "te",
+      response: "మీ 15-అంకెల ఫైల్ నంబర్ ఉపయోగించి దరఖాస్తు స్థితిని ట్రాక్ చేయండి.",
+      sources: [],
+    },
+    [],
+    { userMessage: "బేగంపేట్ పాస్‌పోర్ట్ కేంద్రం ఎప్పుడు తెరుస్తారు?", language: "te-IN" }
+  );
+  assert.equal(teSub.valid, false);
+  assert.ok(teSub.errors.some((e) => e.includes("Irrelevant answer")));
+
+  // Honest Hindi/Telugu INSUFFICIENT_EVIDENCE without substitution passes (and default caution does not false-trigger)
+  const teHonest = validateModelOutput(
+    {
+      action: "INSUFFICIENT_EVIDENCE",
+      service: "passport",
+      intent: "office_hours",
+      language: "te",
+      response: "బేగంపేట్ పాస్‌పోర్ట్ కేంద్రం పని వేళల వివరాలు నా వద్ద లేవు.",
+      sources: [],
+    },
+    [],
+    { userMessage: "బేగంపేట్ పాస్‌పోర్ట్ కేంద్రం ఎప్పుడు తెరుస్తారు?", language: "te-IN" }
+  );
+  assert.equal(teHonest.valid, true);
+});
+
+test("Test AG (D6): Intentional service=null on clarification and unsupported turns is preserved", () => {
+  for (const action of ["ASK_CLARIFICATION", "INSUFFICIENT_EVIDENCE", "UNSUPPORTED_REQUEST"]) {
+    const result = validateModelOutput(
+      {
+        action,
+        service: null,
+        intent: "clarify_service",
+        response: "Could you please clarify which service you need help with?",
+        sources: [],
+      },
+      [],
+      { userMessage: "Can you help me?", context: { service: "nsp" } }
+    );
+    assert.equal(result.valid, true);
+    assert.equal(result.normalized.service, null);
+  }
+});
+
+test("Test AH (D8): Multi-service query clears stale context.service and prompts clarification", async () => {
+  const sess = createSession("en-IN");
+  const { client, calls } = makeMockChatClient((_messages, turn) => {
+    if (turn === 1) {
+      return {
+        action: "PROVIDE_PARTIAL_GUIDANCE",
+        service: "nsp",
+        intent: "scholarship_pending",
+        language: "en",
+        contextUpdates: { issue: "pending" },
+        officialFacts: ["NSP applications go through INO verification."],
+        response: "Please check your NSP status on scholarships.gov.in/Students.",
+        sources: ["NSP-001"],
+      };
+    }
+    return {
+      action: "ASK_CLARIFICATION",
+      service: null,
+      intent: "clarify_service",
+      language: "en",
+      response: "You mentioned both PAN and Passport. Which one would you like to start with?",
+      follow_up_question: "Which service should we handle first: PAN or Passport?",
+      sources: [],
+    };
+  });
+
+  const t1 = await processAssistTurn({
+    sessionId: sess.sessionId,
+    message: "My NSP scholarship application is pending.",
+    chatClient: client,
+  });
+  assert.equal(t1.facts.serviceId, "nsp");
+  assert.equal(sess.context.issue, "pending");
+
+  const t2 = await processAssistTurn({
+    sessionId: sess.sessionId,
+    message: "Should I update my PAN card or apply for Passport first?",
+    includeDebug: true,
+    chatClient: client,
+  });
+
+  assert.equal(calls.length, 2);
+  assert.match(calls[1][0].content, /MULTI-SERVICE NOTICE/);
+  assert.ok(!calls[1][0].content.includes("NSP-001"));
+  assert.equal(sess.context.service, null);
+  assert.equal(sess.context.issue, null);
+  assert.equal(t2.facts.serviceId, null);
+  assert.equal(t2.action, "ASK_CLARIFICATION");
+});
+
+test("Test AI (D9): Service catalog exposes strictly nsp, pan, passport while Income/Caste are rejected in EN/HI/TE", () => {
+  const catalogIds = getServiceCatalog().map((s) => s.id).sort();
+  const activeIds = getActiveServices().map((s) => s.id).sort();
+  assert.deepEqual(catalogIds, ["nsp", "pan", "passport"]);
+  assert.deepEqual(activeIds, ["nsp", "pan", "passport"]);
+  assert.equal(catalogIds.includes("income_certificate"), false);
+  assert.equal(catalogIds.includes("caste_certificate"), false);
+
+  assert.deepEqual(retrieveSources({ serviceId: "income_certificate", query: "income certificate" }), []);
+  assert.deepEqual(retrieveSources({ serviceId: "caste_certificate", query: "caste certificate" }), []);
+
+  const unsupportedQueries = [
+    "How do I apply for an income certificate?",
+    "Where can I get a caste certificate?",
+    "आय प्रमाण पत्र कैसे बनवाएं?",
+    "जाति प्रमाण पत्र के लिए आवेदन कैसे करें?",
+    "ఆదాయ ధృవీకరణ పత్రం ఎలా పొందాలి?",
+    "కుల ధృవీకరణ పత్రం ఎలా దరఖాస్తు చేయాలి?",
+  ];
+  for (const q of unsupportedQueries) {
+    assert.equal(isExplicitlyUnsupportedService(q), true, `Expected unsupported for: ${q}`);
+  }
+});
+
+test("Test AJ (D10 & D11): Multilingual timings queries return [] while persistent location does not zero out procedural retrieval", async () => {
+  // D10: Telugu, Hindi, Hinglish, and Tenglish timings queries return []
+  const timingsQueries = [
+    "బేగంపేట్ పాస్‌పోర్ట్ కేంద్రం ఎప్పుడు తెరుస్తారు?",
+    "పాస్‌పోర్ట్ ఆఫీస్ శనివారం తెరిచి ఉంటుందా?",
+    "बेगमपेट पासपोर्ट केंद्र किस समय खुलता है?",
+    "पासपोर्ट ऑफिस शनिवार को खुला रहता है क्या?",
+    "Passport office kitne baje khulta hai?",
+    "Begumpet PSK ka samay kya hai?",
+    "Passport office enni gantalaku open chestaru?",
+    "PSK office eppudu terustaru?",
+  ];
+  for (const query of timingsQueries) {
+    assert.deepEqual(
+      retrieveSources({ serviceId: "passport", query }),
+      [],
+      `Expected [] for timings query: ${query}`
+    );
+  }
+
+  // D11: location="Hyderabad" must not zero out procedural/status retrieval
+  const passStatusDocs = retrieveSources({
+    serviceId: "passport",
+    location: "Hyderabad",
+    query: "How do I track my passport application status?",
+  });
+  assert.ok(passStatusDocs.length > 0);
+  assert.equal(passStatusDocs[0].sourceId, "PASS-001");
+
+  const panCorrectionDocs = retrieveSources({
+    serviceId: "pan",
+    location: "Hyderabad",
+    query: "How do I correct a spelling mistake on my PAN card?",
+  });
+  assert.ok(panCorrectionDocs.length > 0);
+  assert.equal(panCorrectionDocs[0].sourceId, "PAN-003");
+
+  // Multi-turn orchestration with persistent session.context.location = "Hyderabad"
+  const sess = createSession("en-IN");
+  const { client } = makeMockChatClient((_msgs, turn) => {
+    if (turn === 1) {
+      return {
+        action: "DIRECT_ANSWER",
+        service: "passport",
+        intent: "fresh_passport",
+        language: "en",
+        contextUpdates: { location: "Hyderabad" },
+        officialFacts: ["Apply online on passportindia.gov.in/psp."],
+        response: "Register on passportindia.gov.in/psp and book a PSK appointment.",
+        sources: ["PASS-004"],
+      };
+    }
+    return {
+      action: "DIRECT_ANSWER",
+      service: "passport",
+      intent: "passport_status",
+      language: "en",
+      officialFacts: ["Use your 15-digit File Number on passportindia.gov.in/psp."],
+      response: "Track your passport status using your 15-digit File Number on passportindia.gov.in/psp.",
+      sources: ["PASS-001"],
+    };
+  });
+
+  const t1 = await processAssistTurn({
+    sessionId: sess.sessionId,
+    message: "How do I apply for a fresh passport?",
+    chatClient: client,
+  });
+  assert.equal(t1.facts.location, "Hyderabad");
+
+  const t2 = await processAssistTurn({
+    sessionId: sess.sessionId,
+    message: "How do I track my passport application status?",
+    includeDebug: true,
+    chatClient: client,
+  });
+  assert.ok(t2.debug.retrievalCount > 0);
+  assert.equal(t2.sources[0].sourceId, "PASS-001");
+});
+
+test("Test AK (D12): Hinglish, Tenglish, and Indic retrieval resolves atka, tappu, bacche, tatkal, and renewal", () => {
+  const hinglishAtka = retrieveSources({ query: "Mera scholarship application atka hua hai" });
+  assert.ok(hinglishAtka.length > 0);
+  assert.equal(hinglishAtka[0].sourceId, "NSP-001");
+
+  const hindiAtka = retrieveSources({ query: "मेरा पासपोर्ट पुलिस वेरिफिकेशन अटका हुआ है" });
+  assert.ok(hindiAtka.length > 0);
+  assert.equal(hindiAtka[0].sourceId, "PASS-002");
+
+  const tenglishTappu = retrieveSources({ query: "Naa PAN card lo peru tappu undi, ela marchali?" });
+  assert.ok(tenglishTappu.length > 0);
+  assert.equal(tenglishTappu[0].sourceId, "PAN-003");
+
+  const hinglishBacche = retrieveSources({ query: "Mere chote bacche ka naya PAN card kaise banega?" });
+  assert.ok(hinglishBacche.length > 0);
+  assert.equal(hinglishBacche[0].sourceId, "PAN-004");
+
+  const passportRenewalTatkal = retrieveSources({ query: "Passport tatkal renewal kaise kare?" });
+  assert.ok(passportRenewalTatkal.length > 0);
+  assert.equal(passportRenewalTatkal[0].sourceId, "PASS-004");
+});
+
+test("Test AL (D13): Stop-word-only queries return [] even when active serviceId is set", () => {
+  const stopOnlyQueries = [
+    "hello please help me",
+    "नमस्ते कृपया मेरी मदद करें",
+    "నమస్కారం దయచేసి నాకు సహాయం చేయండి",
+    "namaste kripya mera madad karo",
+    "namaskaram dayachesi naaku sahayam cheyandi",
+  ];
+  for (const serviceId of ["nsp", "pan", "passport"]) {
+    for (const query of stopOnlyQueries) {
+      assert.deepEqual(
+        retrieveSources({ serviceId, query }),
+        [],
+        `Expected [] for stop-word-only query (${serviceId}): ${query}`
+      );
+    }
+  }
+});
+
+test("Test AM (S3): redactPii masks bank account numbers, IFSC codes, and card numbers while preserving helplines", async () => {
+  const sess = createSession("en-IN");
+  const { client, calls } = makeMockChatClient(() => ({
+    action: "UNSUPPORTED_REQUEST",
+    service: "other",
+    intent: "pii_warning",
+    response: "Never share bank account, IFSC, or card details.",
+    sources: [],
+    limitations: [],
+  }));
+
+  await processAssistTurn({
+    sessionId: sess.sessionId,
+    message:
+      "My bank account number is 987654321012, IFSC is SBIN0001234, card 4111-2222-3333-4444, helpline 1800-258-1800",
+    chatClient: client,
+  });
+
+  const storedUserMsg = sess.conversation.find((m) => m.role === "user")?.content || "";
+  assert.ok(storedUserMsg.includes("[BANK ACCOUNT REDACTED]"));
+  assert.ok(!storedUserMsg.includes("987654321012"));
+  assert.ok(!storedUserMsg.includes("[AADHAAR REDACTED]"));
+  assert.ok(storedUserMsg.includes("[IFSC REDACTED]"));
+  assert.ok(!storedUserMsg.includes("SBIN0001234"));
+  assert.ok(storedUserMsg.includes("[CARD REDACTED]"));
+  assert.ok(!storedUserMsg.includes("4111-2222-3333-4444"));
+  assert.ok(storedUserMsg.includes("1800-258-1800"));
+
+  const promptedUserMsg = calls[0].find((m) => m.role === "user")?.content || "";
+  assert.ok(!promptedUserMsg.includes("987654321012"));
+  assert.ok(!promptedUserMsg.includes("SBIN0001234"));
+  assert.ok(!promptedUserMsg.includes("4111-2222-3333-4444"));
+  assert.ok(promptedUserMsg.includes("1800-258-1800"));
 });
 
 

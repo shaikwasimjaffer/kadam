@@ -2,11 +2,13 @@
   "sourceId": "NSP-003",
   "serviceId": "nsp",
   "jurisdiction": "central",
+  "topic": "NSP application rejection reasons, scheme eligibility guidelines, and grievance channels",
   "issueTypes": ["application_rejection", "procedure", "eligibility"],
   "title": "NSP Rejection Reasons, Guidelines & Grievance Channels",
   "department": "National Scholarship Portal (Ministry of Electronics & IT)",
   "officialUrl": "https://scholarships.gov.in/Students",
   "sourceSection": "Application Rejection & Student Support",
+  "publishedAt": null,
   "verifiedAt": "2026-11-27",
   "content": "An NSP application may be marked 'Rejected' by the Institute, District/State, or Ministry Nodal Officer if scheme eligibility criteria are not met (such as marks percentage, family income limit, invalid institution registration, duplicate application, or missed defect-correction deadlines). Steps: (1) Log in to scholarships.gov.in/Students and inspect the remarks/reason shown under Application Status; (2) Compare the stated reason against the official scheme guidelines published under the Schemes section on scholarships.gov.in; (3) If you believe an application was wrongly rejected or need clarification on locked fields, contact your Institute Nodal Officer (INO) or District/State Nodal Officer listed under the portal's Nodal Officer / Public Corner directory; (4) Formal grievances can also be raised through the official NSP Helpdesk / Grievance options on scholarships.gov.in/Students."
 }

@@ -47,8 +47,12 @@ export async function generateChatCompletionWithMeta(messages) {
   }
 
   const content = data?.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error("Sarvam returned an empty response");
+  if (!content || typeof content !== "string" || !content.trim()) {
+    const err = new Error("Sarvam returned an empty response");
+    err.status = 502;
+    err.isModelOutputError = true;
+    err.rawContent = typeof content === "string" ? content : "";
+    throw err;
   }
 
   const cleaned = content
@@ -66,11 +70,27 @@ export async function generateChatCompletionWithMeta(messages) {
       try {
         parsed = JSON.parse(cleaned.slice(start, end + 1));
       } catch {
-        throw new Error(`Sarvam returned invalid JSON (length=${content.length})`);
+        const err = new Error(`Sarvam returned invalid JSON (length=${content.length})`);
+        err.status = 502;
+        err.isModelOutputError = true;
+        err.rawContent = content;
+        throw err;
       }
     } else {
-      throw new Error(`Sarvam returned invalid JSON (length=${content.length})`);
+      const err = new Error(`Sarvam returned invalid JSON (length=${content.length})`);
+      err.status = 502;
+      err.isModelOutputError = true;
+      err.rawContent = content;
+      throw err;
     }
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    const err = new Error(`Sarvam returned non-object JSON (length=${content.length})`);
+    err.status = 502;
+    err.isModelOutputError = true;
+    err.rawContent = content;
+    throw err;
   }
 
   return {

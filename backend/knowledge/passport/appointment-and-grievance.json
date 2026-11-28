@@ -2,11 +2,13 @@
   "sourceId": "PASS-003",
   "serviceId": "passport",
   "jurisdiction": "central",
+  "topic": "Passport appointment rescheduling, PSK Counter A document corrections, and official grievances",
   "issueTypes": ["application_returned", "application_rejection", "document_problem", "procedure"],
   "title": "Passport Appointments, Document Corrections & Official Grievances",
   "department": "Ministry of External Affairs (Passport Seva)",
   "officialUrl": "https://www.passportindia.gov.in/psp",
   "sourceSection": "Appointment Rescheduling, Counter A & Grievances",
+  "publishedAt": null,
   "verifiedAt": "2026-11-27",
   "content": "Once an online Passport Seva form is submitted, fields cannot be edited directly online. (1) Before your visit: you can reschedule or cancel an appointment under 'View Saved/Submitted Applications' -> 'Schedule Appointment' on passportindia.gov.in/psp (generally allowed up to twice within one year of the first booking); (2) Document mismatch at PSK: inform Counter A officials during your appointment and carry all original documents plus self-attested copies so minor corrections can be recorded; (3) RPO hold or major mismatch: read the exact RPO remarks on the portal and visit your jurisdictional RPO—for major permanent mismatches, applicants may need to close the file and submit a fresh application; (4) Official grievance: use 'Track Grievance Status / Feedback' on passportindia.gov.in/psp to generate a Service Request Number (SRN) or call the 24x7 toll-free helpline 1800-258-1800."
 }
