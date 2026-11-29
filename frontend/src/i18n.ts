@@ -77,6 +77,13 @@ export interface UIStrings {
   micPermissionDenied: string;
   noMicDetected: string;
   noSpeechDetected: string;
+  voiceNotConfigured: string;
+  aiNotConfigured: string;
+  ttsNotConfigured: string;
+  invalidApiKey: string;
+  providerUnavailable: string;
+  providerTimeout: string;
+  apiNoticeUnconfigured: string;
 }
 
 export const STRINGS: Record<SupportedLanguage, UIStrings> = {
@@ -180,6 +187,13 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
       'No microphone was detected. Please connect a microphone or type below.',
     noSpeechDetected:
       'No clear speech was heard. Please tap the microphone to try again or type your message.',
+    voiceNotConfigured: 'Voice recognition is not configured.',
+    aiNotConfigured: 'AI assistance is unavailable because the API key is not set.',
+    ttsNotConfigured: 'Voice playback is currently unavailable.',
+    invalidApiKey: 'Invalid API key or unauthorized access.',
+    providerUnavailable: 'The AI service is temporarily unavailable. Please try again shortly.',
+    providerTimeout: 'The request timed out. Please try again.',
+    apiNoticeUnconfigured: 'API Key Not Set (Offline Mode)',
   },
 
   'te-IN': {
@@ -282,6 +296,13 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
       'మైక్రోఫోన్ కనుగొనబడలేదు. దయచేసి మైక్రోఫోన్ కనెక్ట్ చేయండి లేదా క్రింద టైప్ చేయండి.',
     noSpeechDetected:
       'మాటలు స్పష్టంగా వినబడలేదు. దయచేసి మైక్రోఫోన్ నొక్కి మళ్లీ మాట్లాడండి లేదా టైప్ చేయండి.',
+    voiceNotConfigured: 'వాయిస్ రికగ్నిషన్ కాన్ఫిగర్ చేయబడలేదు.',
+    aiNotConfigured: 'API కీ కాన్ఫిగర్ చేయనందున AI సహాయం అందుబాటులో లేదు.',
+    ttsNotConfigured: 'వాయిస్ ప్లేబ్యాక్ ప్రస్తుతం అందుబాటులో లేదు.',
+    invalidApiKey: 'చెల్లని API కీ లేదా అనుమతి లేని యాక్సెస్.',
+    providerUnavailable: 'AI సేవ తాత్కాలికంగా అందుబాటులో లేదు. దయచేసి కాసేపటి తర్వాత ప్రయత్నించండి.',
+    providerTimeout: 'సమయం ముగిసింది. దయచేసి మళ్లీ ప్రయత్నించండి.',
+    apiNoticeUnconfigured: 'API కీ సెట్ చేయలేదు (ఆఫ్‌లైన్ మోడ్)',
   },
 
   'hi-IN': {
@@ -384,5 +405,12 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
       'कोई माइक्रोफ़ोन नहीं मिला। कृपया माइक्रोफ़ोन कनेक्ट करें या नीचे टाइप करें।',
     noSpeechDetected:
       'कोई स्पष्ट आवाज़ नहीं सुनी गई। कृपया फिर से बोलने के लिए टैप करें या टाइप करें।',
+    voiceNotConfigured: 'वॉइस रिकग्निशन कॉन्फ़िगर नहीं है।',
+    aiNotConfigured: 'AI सहायता उपलब्ध नहीं है क्योंकि API की (Key) सेट नहीं है।',
+    ttsNotConfigured: 'वॉइस प्लेबैक वर्तमान में उपलब्ध नहीं है।',
+    invalidApiKey: 'अमान्य API कुंजी (Key) या अनधिकृत एक्सेस।',
+    providerUnavailable: 'AI सेवा अस्थायी रूप से अनुपलब्ध है। कृपया कुछ समय बाद पुनः प्रयास करें।',
+    providerTimeout: 'अनुरोध का समय समाप्त हो गया। कृपया पुनः प्रयास करें।',
+    apiNoticeUnconfigured: 'API कुंजी सेट नहीं है (ऑफ़लाइन मोड)',
   },
 };

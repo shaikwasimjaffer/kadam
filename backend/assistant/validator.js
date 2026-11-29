@@ -188,7 +188,7 @@ export function validateModelOutput(
       ? raw.follow_up_question.trim()
       : null;
 
-  const isGreetingOrMeta = intent === "greeting" || intent === "general_help";
+  const isGreetingOrMeta = intent === "greeting" || intent === "general_help" || service === null;
 
   // 2. If retrievedEvidence is empty on a government-service query, forbid DIRECT_ANSWER
   if (

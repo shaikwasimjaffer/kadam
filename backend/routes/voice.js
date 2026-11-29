@@ -140,8 +140,9 @@ router.post("/transcribe", checkVoiceRateLimit, handleAudioUpload, async (req, r
     if (!apiKey) {
       return res.status(503).json({
         success: false,
-        error: "Sarvam API key is not configured. Voice transcription is unavailable.",
-        message: "Sarvam API key is not configured. Voice transcription is unavailable.",
+        error: "Voice recognition is not configured.",
+        code: "SERVICE_NOT_CONFIGURED",
+        service: "stt",
       });
     }
 
@@ -191,8 +192,18 @@ router.post("/transcribe", checkVoiceRateLimit, handleAudioUpload, async (req, r
 
     if (!sarvamResponse.ok) {
       console.error("[Transcribe] Sarvam API returned error:", sarvamResponse.status);
+      const isAuthError = sarvamResponse.status === 401 || sarvamResponse.status === 403;
       return res.status(sarvamResponse.status).json({
-        error: result.message || result.error || "Failed to transcribe audio with Sarvam API",
+        success: false,
+        error: isAuthError
+          ? "Invalid Sarvam API key or unauthorized access."
+          : result.message || result.error || "Failed to transcribe audio with Sarvam API",
+        code: isAuthError
+          ? "INVALID_API_KEY"
+          : sarvamResponse.status === 429
+          ? "SARVAM_RATE_LIMIT"
+          : "PROVIDER_ERROR",
+        service: "stt",
       });
     }
 
@@ -216,8 +227,19 @@ router.post("/transcribe", checkVoiceRateLimit, handleAudioUpload, async (req, r
     });
   } catch (error) {
     console.error("[Transcribe] Server error:", error?.message || error);
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+      return res.status(504).json({
+        success: false,
+        error: "Voice transcription service timed out. Please try again.",
+        code: "PROVIDER_TIMEOUT",
+        service: "stt",
+      });
+    }
     return res.status(500).json({
+      success: false,
       error: "Internal server error while processing audio transcription.",
+      code: "INTERNAL_ERROR",
+      service: "stt",
     });
   }
 });
@@ -232,8 +254,9 @@ router.post("/speak", checkVoiceRateLimit, async (req, res) => {
     if (!apiKey) {
       return res.status(503).json({
         success: false,
-        error: "Sarvam API key is not configured. Speech synthesis is unavailable.",
-        message: "Sarvam API key is not configured. Speech synthesis is unavailable.",
+        error: "Voice playback is currently unavailable.",
+        code: "SERVICE_NOT_CONFIGURED",
+        service: "tts",
       });
     }
 
@@ -281,23 +304,49 @@ router.post("/speak", checkVoiceRateLimit, async (req, res) => {
     console.error("[Speak] Error:", error?.message || error);
     if (error?.status === 400) {
       return res.status(400).json({
+        success: false,
         error: error.message || "Invalid speech synthesis request.",
+        code: "INVALID_REQUEST",
+        service: "tts",
       });
     }
     if (error?.status === 429) {
       return res.status(429).json({
+        success: false,
         error: "Speech service rate limit reached. Please try again shortly.",
+        code: "SARVAM_RATE_LIMIT",
+        service: "tts",
       });
     }
-    if (error?.status === 503) {
+    if (error?.status === 401 || error?.status === 403) {
+      return res.status(error.status).json({
+        success: false,
+        error: "Invalid Sarvam API key or unauthorized access.",
+        code: "INVALID_API_KEY",
+        service: "tts",
+      });
+    }
+    if (error?.status === 503 || error?.code === "SERVICE_NOT_CONFIGURED") {
       return res.status(503).json({
         success: false,
-        error: error.message,
-        message: error.message,
+        error: error.message || "Voice playback is currently unavailable.",
+        code: "SERVICE_NOT_CONFIGURED",
+        service: "tts",
+      });
+    }
+    if (error?.name === "TimeoutError" || error?.name === "AbortError" || error?.status === 504) {
+      return res.status(504).json({
+        success: false,
+        error: "Speech synthesis service timed out. Please try again.",
+        code: "PROVIDER_TIMEOUT",
+        service: "tts",
       });
     }
     return res.status(502).json({
+      success: false,
       error: error?.message || "Failed to generate speech audio.",
+      code: "PROVIDER_ERROR",
+      service: "tts",
     });
   }
 });

@@ -97,6 +97,17 @@
   gap: 8px;
 }
 
+.desk-unconfigured-badge {
+  font-size: 0.75rem;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background-color: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+  white-space: nowrap;
+}
+
 /* Language Switcher */
 .header-lang-switcher {
   display: inline-flex;

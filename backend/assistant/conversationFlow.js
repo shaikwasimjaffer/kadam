@@ -80,30 +80,43 @@ function redactPii(text) {
 }
 
 function mapSarvamError(err) {
-  console.error("[Assist] Sarvam 105B error:", err?.status || "", err?.message || err);
+  console.error("[Assist] Sarvam 105B error:", err?.status || "", err?.code || "", err?.message || err);
   if (err instanceof AssistError) return err;
   if (err?.status === 502 && err?.validationErrors) {
-    return new AssistError(502, err.message);
+    return new AssistError(502, err.message, "VALIDATION_FAILED", { errors: err.validationErrors });
   }
-  if (err?.status === 503) {
+  if (err?.status === 503 || err?.code === "SERVICE_NOT_CONFIGURED") {
     return new AssistError(
       503,
-      "Sarvam API key is not configured. Guided assistance is unavailable."
+      "AI assistance is unavailable because the API key is not set.",
+      "SERVICE_NOT_CONFIGURED",
+      { service: "chat" }
     );
   }
-  if (err?.status === 429) {
+  if (err?.status === 401 || err?.status === 403 || err?.code === "INVALID_API_KEY") {
+    return new AssistError(
+      err?.status || 401,
+      "Invalid Sarvam API key or unauthorized access.",
+      "INVALID_API_KEY",
+      { service: "chat" }
+    );
+  }
+  if (err?.status === 429 || err?.code === "SARVAM_RATE_LIMIT") {
     return new AssistError(
       429,
       "Sarvam 105B rate limit reached. Please wait a moment and try again.",
-      "SARVAM_RATE_LIMIT"
+      "SARVAM_RATE_LIMIT",
+      { service: "chat" }
     );
   }
-  if (err?.name === "TimeoutError" || err?.name === "AbortError") {
-    return new AssistError(504, "Sarvam 105B timed out. Please try again.");
+  if (err?.name === "TimeoutError" || err?.name === "AbortError" || err?.status === 504) {
+    return new AssistError(504, "Sarvam 105B timed out. Please try again.", "PROVIDER_TIMEOUT", { service: "chat" });
   }
   return new AssistError(
     502,
-    "Sarvam 105B service is temporarily unavailable. Please try again."
+    "Sarvam 105B service is temporarily unavailable. Please try again.",
+    "PROVIDER_ERROR",
+    { service: "chat" }
   );
 }
 
@@ -152,7 +165,9 @@ export async function processAssistTurn({
   if (!chatClient && !(process.env.SARVAM_API_KEY || "").trim()) {
     throw new AssistError(
       503,
-      "Sarvam API key is not configured. Guided assistance is unavailable."
+      "AI assistance is unavailable because the API key is not set.",
+      "SERVICE_NOT_CONFIGURED",
+      { service: "chat" }
     );
   }
 

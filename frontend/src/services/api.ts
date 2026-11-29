@@ -19,10 +19,21 @@ export class ApiError extends Error {
   }
 }
 
+export interface ServiceConfigItem {
+  configured: boolean;
+  provider: string;
+  name?: string;
+}
+
 export interface HealthResponse {
   status: string;
   timestamp: string;
   sarvamConfigured: boolean;
+  services?: {
+    stt: ServiceConfigItem;
+    chat: ServiceConfigItem;
+    tts: ServiceConfigItem;
+  };
 }
 
 export interface ServiceCatalogItem {

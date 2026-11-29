@@ -3,6 +3,7 @@ import './App.css';
 import {
   ApiError,
   createAssistSession,
+  fetchHealth,
   sendAssistTurn,
   type SessionFacts,
   type SupportedLanguage,
@@ -105,6 +106,7 @@ export const App: React.FC = () => {
   const [isSending, setIsSending] = useState<boolean>(false);
   const sendingRef = useRef<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [sarvamConfigured, setSarvamConfigured] = useState<boolean | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -119,6 +121,16 @@ export const App: React.FC = () => {
       .catch(() => {
         if (active) setSessionId(null);
       });
+
+    fetchHealth()
+      .then((health) => {
+        if (!active) return;
+        setSarvamConfigured(health.sarvamConfigured);
+      })
+      .catch(() => {
+        if (active) setSarvamConfigured(false);
+      });
+
     return () => {
       active = false;
     };
@@ -259,14 +271,29 @@ export const App: React.FC = () => {
     } catch (err: unknown) {
       if (err instanceof ApiError && err.code === 'SESSION_TURN_LIMIT_REACHED') {
         setErrorMessage(
-          err.message ||
-            (uiLanguage === 'hi-IN'
-              ? 'यह बातचीत 50 संदेशों की अधिकतम सीमा तक पहुंच गई है। कृपया नया मामला शुरू करें।'
-              : uiLanguage === 'te-IN'
-              ? 'ఈ సంభాషణ 50 సందేశాల పరిమితిని చేరుకుంది. దయచేసి కొత్త సమస్యను ప్రారంభించండి.'
-              : 'This conversation has reached the maximum 50-message limit. Please start a new case.')
+          err.message || strings.startNewCaseError
         );
-      } else if (err instanceof ApiError && err.code === 'SARVAM_RATE_LIMIT') {
+      } else if (
+        err instanceof ApiError &&
+        (err.code === 'SERVICE_NOT_CONFIGURED' || err.status === 503)
+      ) {
+        setErrorMessage(strings.aiNotConfigured);
+      } else if (
+        err instanceof ApiError &&
+        (err.code === 'INVALID_API_KEY' || err.status === 401 || err.status === 403)
+      ) {
+        setErrorMessage(strings.invalidApiKey);
+      } else if (
+        err instanceof ApiError &&
+        (err.code === 'PROVIDER_TIMEOUT' || err.status === 504)
+      ) {
+        setErrorMessage(strings.providerTimeout);
+      } else if (
+        err instanceof ApiError &&
+        (err.code === 'PROVIDER_ERROR' || err.status === 502)
+      ) {
+        setErrorMessage(strings.providerUnavailable);
+      } else if (err instanceof ApiError && (err.code === 'SARVAM_RATE_LIMIT' || err.status === 429)) {
         setErrorMessage(
           uiLanguage === 'hi-IN'
             ? 'सर्विस अस्थायी रूप से व्यस्त है। कृपया कुछ देर बाद पुनः प्रयास करें।'
@@ -345,6 +372,11 @@ export const App: React.FC = () => {
         </div>
 
         <div className="desk-header-controls">
+          {sarvamConfigured === false && (
+            <span className="desk-unconfigured-badge" title="Sarvam API key is not configured">
+              ⚠️ {strings.apiNoticeUnconfigured}
+            </span>
+          )}
           <LanguageSelector
             currentLanguage={uiLanguage}
             onLanguageChange={setUiLanguage}

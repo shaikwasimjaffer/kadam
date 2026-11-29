@@ -12,6 +12,7 @@ import { validateModelOutput } from "../assistant/validator.js";
 import { processAssistTurn } from "../assistant/conversationFlow.js";
 import { createSession, getMaxSessionTurns } from "../assistant/sessionStore.js";
 import { generateChatCompletionWithMeta } from "../services/sarvamChat.js";
+import { generateSpeech } from "../services/sarvamSpeech.js";
 
 function makeMockChatClient(responder) {
   const calls = [];
@@ -351,7 +352,7 @@ test("Test M (Regression): Explicit service in user message overrides sticky sel
         intent: "ineligibility_rejection",
         language: "en",
         officialFacts: ["Check scheme-specific criteria on scholarships.gov.in."],
-        response: "Your scholarship was rejected due to ineligibility.",
+        response: "If your scholarship was rejected due to ineligibility, check scheme-specific criteria on scholarships.gov.in.",
         sources: ["NSP-003"],
       };
     }
@@ -1502,6 +1503,144 @@ test("Test AM (S3): redactPii masks bank account numbers, IFSC codes, and card n
   assert.ok(!promptedUserMsg.includes("4111-2222-3333-4444"));
   assert.ok(promptedUserMsg.includes("1800-258-1800"));
 });
+
+test("Test AN: Missing or empty SARVAM_API_KEY returns SERVICE_NOT_CONFIGURED (503) without crashing", async () => {
+  const originalApiKey = process.env.SARVAM_API_KEY;
+
+  for (const emptyVal of [undefined, "", "   "]) {
+    if (emptyVal === undefined) {
+      delete process.env.SARVAM_API_KEY;
+    } else {
+      process.env.SARVAM_API_KEY = emptyVal;
+    }
+
+    try {
+      // 1. processAssistTurn without chatClient throws 503 SERVICE_NOT_CONFIGURED
+      const sess = createSession("en-IN");
+      await assert.rejects(
+        () =>
+          processAssistTurn({
+            sessionId: sess.sessionId,
+            message: "How do I apply for a passport?",
+          }),
+        (err) => {
+          assert.equal(err.statusCode, 503);
+          assert.equal(err.code, "SERVICE_NOT_CONFIGURED");
+          assert.match(err.message, /AI assistance is unavailable because the API key is not set/);
+          return true;
+        }
+      );
+
+      // 2. generateSpeech throws 503 SERVICE_NOT_CONFIGURED
+      await assert.rejects(
+        () => generateSpeech("test", "en-IN", "simran_en_customer"),
+        (err) => {
+          assert.equal(err.status, 503);
+          assert.equal(err.code, "SERVICE_NOT_CONFIGURED");
+          assert.match(err.message, /Voice playback is currently unavailable/);
+          return true;
+        }
+      );
+
+      // 3. generateChatCompletionWithMeta throws 503 SERVICE_NOT_CONFIGURED
+      await assert.rejects(
+        () => generateChatCompletionWithMeta([{ role: "user", content: "hello" }]),
+        (err) => {
+          assert.equal(err.status, 503);
+          assert.equal(err.code, "SERVICE_NOT_CONFIGURED");
+          assert.match(err.message, /AI assistance is unavailable because the API key is not set/);
+          return true;
+        }
+      );
+    } finally {
+      if (originalApiKey !== undefined) {
+        process.env.SARVAM_API_KEY = originalApiKey;
+      } else {
+        delete process.env.SARVAM_API_KEY;
+      }
+    }
+  }
+});
+
+test("Test AO: Invalid SARVAM_API_KEY (401/403) returns INVALID_API_KEY", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = process.env.SARVAM_API_KEY;
+  process.env.SARVAM_API_KEY = "invalid-secret-key-12345";
+
+  try {
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: { message: "Invalid API Subscription Key" } }),
+    });
+
+    // 1. Chat returns 401 with INVALID_API_KEY
+    await assert.rejects(
+      () => generateChatCompletionWithMeta([{ role: "user", content: "hello" }]),
+      (err) => {
+        assert.equal(err.status, 401);
+        assert.equal(err.code, "INVALID_API_KEY");
+        assert.match(err.message, /Invalid Sarvam API key or unauthorized access/);
+        return true;
+      }
+    );
+
+    // 2. Speech returns 401 with INVALID_API_KEY
+    await assert.rejects(
+      () => generateSpeech("hello", "en-IN", "simran_en_customer"),
+      (err) => {
+        assert.equal(err.status, 401);
+        assert.equal(err.code, "INVALID_API_KEY");
+        assert.match(err.message, /Invalid Sarvam API key or unauthorized access/);
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalApiKey !== undefined) {
+      process.env.SARVAM_API_KEY = originalApiKey;
+    } else {
+      delete process.env.SARVAM_API_KEY;
+    }
+  }
+});
+
+test("Test AP: Provider timeout (504) returns PROVIDER_TIMEOUT", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalApiKey = process.env.SARVAM_API_KEY;
+  process.env.SARVAM_API_KEY = "valid-test-key";
+
+  try {
+    globalThis.fetch = async () => {
+      const err = new Error("The operation was aborted due to timeout");
+      err.name = "TimeoutError";
+      throw err;
+    };
+
+    const sess = createSession("en-IN");
+    await assert.rejects(
+      () =>
+        processAssistTurn({
+          sessionId: sess.sessionId,
+          message: "Tell me about my scholarship",
+        }),
+      (err) => {
+        assert.equal(err.statusCode, 504);
+        assert.equal(err.code, "PROVIDER_TIMEOUT");
+        assert.match(err.message, /Sarvam 105B timed out/);
+        return true;
+      }
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalApiKey !== undefined) {
+      process.env.SARVAM_API_KEY = originalApiKey;
+    } else {
+      delete process.env.SARVAM_API_KEY;
+    }
+  }
+});
+
 
 
 

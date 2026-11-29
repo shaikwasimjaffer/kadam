@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { synthesizeSpeech, type SupportedLanguage } from '../services/api';
+import { ApiError, synthesizeSpeech, type SupportedLanguage } from '../services/api';
 import type { UIStrings } from '../i18n';
 
 interface AudioPlayerProps {
@@ -28,6 +28,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 }) => {
   const [state, setState] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
   const [hasError, setHasError] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const cachedSrcRef = useRef<string | null>(null);
   const cachedKeyRef = useRef<string>('');
@@ -47,6 +48,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   const handleTogglePlay = async () => {
     setHasError(false);
+    setErrorMessage(null);
 
     if (state === 'playing' && audioRef.current) {
       audioRef.current.pause();
@@ -118,9 +120,27 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
       await audio.play();
       setState('playing');
-    } catch {
+    } catch (err: unknown) {
       setState('idle');
       setHasError(true);
+      if (
+        err instanceof ApiError &&
+        (err.code === 'SERVICE_NOT_CONFIGURED' || err.status === 503)
+      ) {
+        setErrorMessage(strings.ttsNotConfigured);
+      } else if (
+        err instanceof ApiError &&
+        (err.code === 'INVALID_API_KEY' || err.status === 401 || err.status === 403)
+      ) {
+        setErrorMessage(strings.invalidApiKey);
+      } else if (
+        err instanceof ApiError &&
+        (err.code === 'PROVIDER_TIMEOUT' || err.status === 504)
+      ) {
+        setErrorMessage(strings.providerTimeout);
+      } else {
+        setErrorMessage(strings.audioUnavailable);
+      }
       if (activeGlobalAudio === audioRef.current) {
         activeGlobalAudio = null;
         activeGlobalSetState = null;
@@ -170,7 +190,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
       {hasError && (
         <span className="audio-error-text" role="alert">
-          {strings.audioUnavailable}
+          {errorMessage || strings.audioUnavailable}
         </span>
       )}
     </div>

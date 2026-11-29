@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { transcribeAudio, type SttLanguageMode, type TranscribeResponse } from '../services/api';
+import { ApiError, transcribeAudio, type SttLanguageMode, type TranscribeResponse } from '../services/api';
 import type { UIStrings } from '../i18n';
 
 interface VoiceRecorderProps {
@@ -115,8 +115,32 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
           onTranscribed(res);
         } catch (transcribeErr: unknown) {
           setRecordingState('ready');
-          const err = transcribeErr as Error;
-          onError(err.message || strings.genericError);
+          if (
+            transcribeErr instanceof ApiError &&
+            (transcribeErr.code === 'SERVICE_NOT_CONFIGURED' || transcribeErr.status === 503)
+          ) {
+            onError(strings.voiceNotConfigured);
+          } else if (
+            transcribeErr instanceof ApiError &&
+            (transcribeErr.code === 'INVALID_API_KEY' ||
+              transcribeErr.status === 401 ||
+              transcribeErr.status === 403)
+          ) {
+            onError(strings.invalidApiKey);
+          } else if (
+            transcribeErr instanceof ApiError &&
+            (transcribeErr.code === 'PROVIDER_TIMEOUT' || transcribeErr.status === 504)
+          ) {
+            onError(strings.providerTimeout);
+          } else if (
+            transcribeErr instanceof ApiError &&
+            (transcribeErr.code === 'PROVIDER_ERROR' || transcribeErr.status === 502)
+          ) {
+            onError(strings.providerUnavailable);
+          } else {
+            const err = transcribeErr as Error;
+            onError(err.message || strings.genericError);
+          }
         }
       };
 

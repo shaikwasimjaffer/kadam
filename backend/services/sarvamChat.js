@@ -10,8 +10,9 @@ export const SARVAM_CHAT_MODEL = "sarvam-105b-conversations";
 export async function generateChatCompletionWithMeta(messages) {
   const apiKey = (process.env.SARVAM_API_KEY || "").trim();
   if (!apiKey) {
-    const err = new Error("SARVAM_API_KEY is not configured");
+    const err = new Error("AI assistance is unavailable because the API key is not set.");
     err.status = 503;
+    err.code = "SERVICE_NOT_CONFIGURED";
     throw err;
   }
 
@@ -38,10 +39,14 @@ export async function generateChatCompletionWithMeta(messages) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    const isAuth = response.status === 401 || response.status === 403;
     const err = new Error(
-      data?.error?.message || data?.message || `Sarvam Chat failed with status ${response.status}`
+      isAuth
+        ? "Invalid Sarvam API key or unauthorized access."
+        : data?.error?.message || data?.message || `Sarvam Chat failed with status ${response.status}`
     );
     err.status = response.status;
+    err.code = isAuth ? "INVALID_API_KEY" : response.status === 429 ? "SARVAM_RATE_LIMIT" : "PROVIDER_ERROR";
     err.latencyMs = latencyMs;
     throw err;
   }
