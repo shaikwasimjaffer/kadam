@@ -19,20 +19,22 @@ if (!SARVAM_API_KEY) {
   );
 }
 
-// Enable CORS for frontend communication (Vite dev & Docker Nginx)
-const allowedOrigins = [
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "http://localhost:8080",
-  "http://127.0.0.1:8080",
-  ...(process.env.CORS_ORIGIN
-    ? process.env.CORS_ORIGIN.split(",").map((s) => s.trim())
-    : []),
-];
+// Enable CORS for frontend communication (Vite dev, Docker Nginx, & deployed frontend)
+const rawCorsOrigin = (process.env.CORS_ORIGIN || "").trim();
+const corsOriginConfig =
+  rawCorsOrigin === "*"
+    ? "*"
+    : [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        ...(rawCorsOrigin ? rawCorsOrigin.split(",").map((s) => s.trim()) : []),
+      ];
 
 app.use(
   cors({
-    origin: allowedOrigins,
+    origin: corsOriginConfig,
     methods: ["GET", "POST"],
   })
 );
