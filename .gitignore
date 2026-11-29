@@ -58,7 +58,10 @@ desktop.ini
 .idea/
 
 # ======================================
-# Brand & design scratch notes
+# Brand & design scratch notes & pitch deck
 # ======================================
 about.md
+deck/
+presentation/
+*.pdf
 
