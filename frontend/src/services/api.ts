@@ -107,6 +107,13 @@ export interface SpeakResponse {
   language: SupportedLanguage;
 }
 
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
+function buildApiUrl(endpoint: string): string {
+  const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  return API_BASE_URL ? `${API_BASE_URL}${cleanEndpoint}` : cleanEndpoint;
+}
+
 async function parseJsonOrThrow<T>(response: Response, fallbackMessage: string): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -121,12 +128,12 @@ async function parseJsonOrThrow<T>(response: Response, fallbackMessage: string):
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
-  const response = await fetch('/api/health');
+  const response = await fetch(buildApiUrl('/api/health'));
   return parseJsonOrThrow<HealthResponse>(response, 'Backend is unreachable.');
 }
 
 export async function fetchActiveServices(): Promise<ServiceCatalogItem[]> {
-  const response = await fetch('/api/assist/services');
+  const response = await fetch(buildApiUrl('/api/assist/services'));
   const data = await parseJsonOrThrow<{ services: ServiceCatalogItem[] }>(
     response,
     'Could not load service catalog.'
@@ -170,7 +177,7 @@ export async function transcribeAudio(
     formData.append('language_code', languageMode);
   }
 
-  const response = await fetch('/api/voice/transcribe', {
+  const response = await fetch(buildApiUrl('/api/voice/transcribe'), {
     method: 'POST',
     body: formData,
   });
@@ -184,7 +191,7 @@ export async function transcribeAudio(
 export async function createAssistSession(
   language: SupportedLanguage
 ): Promise<SessionInitResponse> {
-  const response = await fetch('/api/assist/sessions', {
+  const response = await fetch(buildApiUrl('/api/assist/sessions'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ language }),
@@ -203,7 +210,7 @@ export async function sendAssistTurn(
   serviceId?: SupportedServiceId | null,
   inputType: 'text' | 'voice' = 'text'
 ): Promise<AssistTurnResponse> {
-  const response = await fetch('/api/assist/turn', {
+  const response = await fetch(buildApiUrl('/api/assist/turn'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -225,7 +232,7 @@ export async function synthesizeSpeech(
   text: string,
   language: SupportedLanguage
 ): Promise<SpeakResponse> {
-  const response = await fetch('/api/voice/speak', {
+  const response = await fetch(buildApiUrl('/api/voice/speak'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, language }),
