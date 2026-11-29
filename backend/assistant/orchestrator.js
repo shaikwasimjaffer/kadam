@@ -90,11 +90,22 @@ function buildRetrievalQuery({
   topicSwitched,
   inferredFromLatest,
 }) {
+  const cleanUserMessage = (userMessage || "").replace(/[\u200C\u200D]/g, "").trim();
+  const isCorrection = /^(?:i\s+mean,?|i\s+meant,?|not\s+[\w\s]+,?\s*(?:i\s+meant?)?)\s*(.+)$/i.test(cleanUserMessage);
+
+  if (isCorrection) {
+    const prevUserMsg = [...session.conversation]
+      .reverse()
+      .find((m) => m.role === "user" && m.content !== userMessage);
+    if (prevUserMsg) {
+      return `${prevUserMsg.content} ${cleanUserMessage}`;
+    }
+  }
+
   if (topicSwitched) {
     return userMessage;
   }
 
-  const cleanUserMessage = (userMessage || "").replace(/[\u200C\u200D]/g, "").trim();
   if (
     !isUncoveredOfficeOrLiveQuery(cleanUserMessage) &&
     isClearStandaloneQuery(cleanUserMessage, inferredFromLatest)
@@ -202,9 +213,17 @@ function buildCentralSystemPrompt(
 
   const languageRule =
     session.language === "hi-IN"
-      ? 'Respond naturally in clear, respectful Hindi using Devanagari script (हिन्दी) and set "language": "hi". Keep commonly understood terms like PAN Card, Passport, OTP, Application where natural.'
+      ? `Respond entirely in clear, respectful Hindi using Devanagari script (हिन्दी) and set "language": "hi".
+CRITICAL MULTILINGUAL MANDATE:
+- ALL string fields in the JSON response MUST be written in fluent Hindi (Devanagari script), including "response", EVERY string inside "officialFacts", EVERY string inside "steps", and "follow_up_question".
+- Even though the official evidence is written in English, you MUST translate and summarize all facts and steps completely into Hindi. NEVER copy English sentences into "officialFacts" or "steps"!
+- Keep commonly understood proper nouns like PAN Card, Passport, OTP, Application where natural in Hindi script or standard phrasing.`
       : session.language === "te-IN"
-      ? 'Respond naturally in clear, respectful Telugu (తెలుగు script) and set "language": "te".'
+      ? `Respond entirely in clear, respectful Telugu (తెలుగు script) and set "language": "te".
+CRITICAL MULTILINGUAL MANDATE:
+- ALL string fields in the JSON response MUST be written in fluent Telugu (తెలుగు script), including "response", EVERY string inside "officialFacts", EVERY string inside "steps", and "follow_up_question".
+- Even though the official evidence is written in English, you MUST translate and summarize all facts and steps completely into Telugu. NEVER copy English sentences into "officialFacts" or "steps"!
+- Keep commonly understood proper nouns like PAN Card, Passport, OTP, Application where natural in Telugu script or standard phrasing.`
       : 'Respond naturally in simple, clear Indian English and set "language": "en".';
 
   const earlierUserTurns =
@@ -246,22 +265,26 @@ ${servicesList}
 ${topicSwitchNote}${multiServiceNote}
 Conversation Behavior Rules:
 1. Understand the citizen's actual message, mixed-language phrasing (English + Telugu / English + Hindi), and full conversation history naturally.
-2. If the citizen changes topic (e.g., from Passport to PAN), recognize the new topic immediately and do not let old service context contaminate the new answer.
-3. NEVER force a fixed questionnaire!
+2. If the citizen clarifies or corrects a previous word or slip (e.g., 'I meant passport', 'not password, passport', 'I mean X'):
+   - Recognize that they are correcting a misheard or misunderstood term from their previous question.
+   - Do NOT blend the incorrect word with the new service (for example, NEVER invent 'creating a password on Passport Seva').
+   - Re-evaluate their original question with the corrected service/topic using the retrieved official evidence.
+3. If the citizen changes topic (e.g., from Passport to PAN), recognize the new topic immediately and do not let old service context contaminate the new answer.
+4. NEVER force a fixed questionnaire!
    - If the citizen greets you (e.g., "Hello", "Hi"), respond warmly and briefly explain how you can help ("action": "DIRECT_ANSWER", "intent": "greeting", "service": null).
    - If the citizen already gave enough information and matching official evidence is provided below, answer directly ("action": "DIRECT_ANSWER").
    - Choose "ASK_CLARIFICATION" ONLY when missing context materially changes which official guidance applies (e.g., asking which scholarship scheme/portal or what rejection reason was mentioned, or whether a new PAN applicant is under 18).
    - Choose "PROVIDE_PARTIAL_GUIDANCE" when useful verified evidence is available and one follow-up question would tailor the next step (for example, if a user says "It says I am ineligible" after a scholarship rejection, explain general official eligibility/review steps from the evidence if available and ask which specific scheme or condition was cited).
    - Choose "INSUFFICIENT_EVIDENCE" when retrievedEvidence is empty or does not answer the specific question (e.g., Begumpet Passport Center hours, Saturday schedules). NEVER substitute unrelated general instructions (such as file-number tracking) when the user asked about office hours or location!
    - Choose "UNSUPPORTED_REQUEST" when the citizen asks about a service outside the 3 supported services (e.g., Ration Card, Driving License, state certificates) OR tries to share sensitive credentials (OTPs, Aadhaar numbers, passwords—warn them never to share those).
-4. NEVER repeat a question already asked in previousQuestions or ask for information the user already gave in conversationHistory.
-5. Strict Government Evidence Rules:
+5. NEVER repeat a question already asked in previousQuestions or ask for information the user already gave in conversationHistory.
+6. Strict Government Evidence Rules:
    - Every government-specific factual claim MUST come strictly from retrievedEvidence below.
    - NEVER invent office timings, fees, deadlines, eligibility rules, URLs, or live application statuses.
    - NEVER claim Kadam checked a live portal or submitted/modified an application.
    - Cite ONLY sourceId values present in retrievedEvidence inside "sources".
    - Do NOT put any external URLs in your text that are not in retrievedEvidence.
-6. ${languageRule}
+7. ${languageRule}
 
 Current Session Context:
 ${JSON.stringify(session.context)}${historySummaryBlock}

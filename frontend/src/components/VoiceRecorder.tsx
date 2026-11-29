@@ -9,6 +9,7 @@ interface VoiceRecorderProps {
   onError: (message: string) => void;
   strings: UIStrings;
   compact?: boolean;
+  variant?: 'hero' | 'docked-center' | 'compact';
 }
 
 const MAX_RECORDING_SECONDS = 120;
@@ -26,7 +27,9 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
   onError,
   strings,
   compact = false,
+  variant,
 }) => {
+  const isDockedCenter = variant === 'docked-center';
   const [recordingState, setRecordingState] = useState<
     'ready' | 'recording' | 'processing'
   >('ready');
@@ -117,6 +120,11 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
           setRecordingState('ready');
           if (
             transcribeErr instanceof ApiError &&
+            (transcribeErr.code === 'NO_SPEECH_DETECTED' || transcribeErr.status === 422)
+          ) {
+            onError(strings.noSpeechDetected);
+          } else if (
+            transcribeErr instanceof ApiError &&
             (transcribeErr.code === 'SERVICE_NOT_CONFIGURED' || transcribeErr.status === 503)
           ) {
             onError(strings.voiceNotConfigured);
@@ -194,31 +202,58 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
   };
 
   return (
-    <div className={`voice-action-container ${recordingState} ${compact ? 'compact' : ''}`}>
-      {recordingState === 'ready' && !compact && (
-        <div className="voice-ready-block">
+    <div className={`voice-action-container ${recordingState} ${isDockedCenter ? 'docked-center' : compact ? 'compact' : ''}`}>
+      {recordingState === 'ready' && isDockedCenter && (
+        <div className="voice-docked-center-block">
           <button
             type="button"
-            className="btn-voice-hero"
+            className="btn-voice-docked-center"
             onClick={handleStart}
             disabled={disabled}
             aria-label={strings.tapToSpeak}
+            title={strings.tapToSpeak}
           >
-            <span className="mic-icon" aria-hidden="true">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <span className="mic-icon-docked" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
                 <line x1="12" y1="19" x2="12" y2="23"/>
                 <line x1="8" y1="23" x2="16" y2="23"/>
               </svg>
             </span>
-            <span className="btn-voice-label">{strings.tapToSpeak}</span>
           </button>
-          <p className="voice-prompt-text">{strings.speakPrompt}</p>
+          <span className="voice-docked-caption">{strings.tapToSpeak}</span>
         </div>
       )}
 
-      {recordingState === 'ready' && compact && (
+      {recordingState === 'ready' && !isDockedCenter && !compact && (
+        <div className="voice-ready-block hero-circular-layout">
+          <div className="hero-focal-mic-wrapper">
+            <button
+              type="button"
+              className="btn-voice-hero circular-mic-btn branded-focal-mic"
+              onClick={handleStart}
+              disabled={disabled}
+              aria-label={strings.tapToSpeak}
+            >
+              <span className="mic-icon" aria-hidden="true">
+                <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                  <line x1="12" y1="19" x2="12" y2="23"/>
+                  <line x1="8" y1="23" x2="16" y2="23"/>
+                </svg>
+              </span>
+            </button>
+          </div>
+          <div className="hero-focal-caption-stack">
+            <span className="voice-hero-caption">{strings.tapToSpeak}</span>
+            <span className="voice-hero-sub-prompt">{strings.speakPrompt}</span>
+          </div>
+        </div>
+      )}
+
+      {recordingState === 'ready' && !isDockedCenter && compact && (
         <div className="voice-compact-block">
           <button
             type="button"
@@ -236,33 +271,36 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
                 <line x1="8" y1="23" x2="16" y2="23"/>
               </svg>
             </span>
-            <span className="voice-compact-label">{strings.tapToSpeak}</span>
           </button>
         </div>
       )}
 
-      {recordingState === 'recording' && (
-        <div className={`voice-recording-card ${compact ? 'compact' : ''}`} role="status" aria-live="assertive">
-          <div className="recording-indicator-row">
-            <span className="listening-pulse" aria-hidden="true"></span>
-            <span className="listening-label">{strings.listening}</span>
-            <span className="recording-duration">{formatDuration(recordingSeconds)}</span>
-          </div>
-
-          <div className="recording-actions-row">
+      {recordingState === 'recording' && !isDockedCenter && !compact && (
+        <div className="voice-ready-block hero-circular-layout" role="status" aria-live="assertive">
+          <div className="hero-focal-mic-wrapper recording-active">
+            {/* Subtle gentle pulsing ring indicating active listening */}
+            <div className="recording-ripple-ring" aria-hidden="true" />
             <button
               type="button"
-              className="btn-recording-stop"
+              className="btn-voice-hero circular-mic-btn branded-focal-mic recording-stop-btn"
               onClick={handleStop}
+              aria-label={strings.stopRecording}
+              title={strings.stopRecording}
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <rect x="4" y="4" width="16" height="16" rx="2" />
-              </svg>
-              <span>{strings.stopRecording}</span>
+              {/* Clean solid stop icon (square) that any user immediately recognizes */}
+              <span className="stop-square-icon" aria-hidden="true" />
             </button>
+          </div>
+          <div className="hero-focal-caption-stack">
+            <div className="recording-status-line">
+              <span className="recording-red-dot" aria-hidden="true" />
+              <span className="recording-live-timer">{formatDuration(recordingSeconds)}</span>
+            </div>
+            <span className="voice-hero-caption">{strings.listening}</span>
+            <span className="voice-hero-sub-prompt">{strings.speakPrompt}</span>
             <button
               type="button"
-              className="btn-recording-cancel"
+              className="btn-cancel-recording-inline"
               onClick={handleCancel}
             >
               {strings.cancelRecording}
@@ -271,8 +309,34 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         </div>
       )}
 
+      {recordingState === 'recording' && (isDockedCenter || compact) && (
+        <div className={`voice-compact-recording-row ${isDockedCenter ? 'docked-center' : 'compact'}`} role="status" aria-live="assertive">
+          <button
+            type="button"
+            className="btn-compact-stop"
+            onClick={handleStop}
+            aria-label={strings.stopRecording}
+            title={strings.stopRecording}
+          >
+            <span className="stop-square-icon-sm" aria-hidden="true" />
+          </button>
+          <div className="compact-recording-info">
+            <span className="recording-red-dot" aria-hidden="true" />
+            <span className="recording-live-timer">{formatDuration(recordingSeconds)}</span>
+            <span className="compact-listening-text">{strings.listening}</span>
+          </div>
+          <button
+            type="button"
+            className="btn-cancel-recording-inline"
+            onClick={handleCancel}
+          >
+            {strings.cancelRecording}
+          </button>
+        </div>
+      )}
+
       {recordingState === 'processing' && (
-        <div className={`voice-processing-card ${compact ? 'compact' : ''}`} role="status" aria-live="polite">
+        <div className={`voice-processing-card ${isDockedCenter ? 'docked-center' : compact ? 'compact' : ''}`} role="status" aria-live="polite">
           <span className="civic-spinner-sm" aria-hidden="true"></span>
           <span className="processing-text">{strings.transcribing}</span>
         </div>

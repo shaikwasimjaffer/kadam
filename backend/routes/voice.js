@@ -31,6 +31,15 @@ function normalizeMimeType(mime) {
   return String(mime || "").split(";")[0].trim().toLowerCase();
 }
 
+export function normalizeSttLanguageCode(code) {
+  if (!code || typeof code !== "string") return null;
+  const c = code.toLowerCase().trim();
+  if (c === "te" || c === "te-in" || c.startsWith("tel")) return "te-IN";
+  if (c === "hi" || c === "hi-in" || c.startsWith("hin")) return "hi-IN";
+  if (c === "en" || c === "en-in" || c.startsWith("eng")) return "en-IN";
+  return null;
+}
+
 const storage = multer.memoryStorage();
 const upload = multer({
   storage,
@@ -108,6 +117,12 @@ const LANGUAGE_NAMES = {
   "te-IN": "Telugu (తెలుగు)",
   "en-IN": "English (Indian)",
   "hi-IN": "Hindi (हिन्दी)",
+  "te": "Telugu (తెలుగు)",
+  "tel": "Telugu (తెలుగు)",
+  "en": "English (Indian)",
+  "eng": "English (Indian)",
+  "hi": "Hindi (हिन्दी)",
+  "hin": "Hindi (हिन्दी)",
   "ta-IN": "Tamil (தமிழ்)",
   "kn-IN": "Kannada (ಕನ್ನಡ)",
   "ml-IN": "Malayalam (മലയാളം)",
@@ -201,8 +216,8 @@ router.post("/transcribe", checkVoiceRateLimit, handleAudioUpload, async (req, r
         code: isAuthError
           ? "INVALID_API_KEY"
           : sarvamResponse.status === 429
-          ? "SARVAM_RATE_LIMIT"
-          : "PROVIDER_ERROR",
+            ? "SARVAM_RATE_LIMIT"
+            : "PROVIDER_ERROR",
         service: "stt",
       });
     }
@@ -210,6 +225,7 @@ router.post("/transcribe", checkVoiceRateLimit, handleAudioUpload, async (req, r
     if (typeof result.transcript !== "string" || result.transcript.trim().length === 0) {
       return res.status(422).json({
         error: "No clear speech could be transcribed from the audio. Please try speaking again.",
+        code: "NO_SPEECH_DETECTED",
       });
     }
 
@@ -243,6 +259,9 @@ router.post("/transcribe", checkVoiceRateLimit, handleAudioUpload, async (req, r
     });
   }
 });
+
+const ttsMemoryCache = new Map();
+const MAX_TTS_CACHE_ITEMS = 300;
 
 /**
  * POST /api/voice/speak
@@ -287,12 +306,30 @@ router.post("/speak", checkVoiceRateLimit, async (req, res) => {
       languageCode === "hi-IN"
         ? (process.env.SARVAM_SPEAKER_HI || "simran_hi_assistant").trim()
         : languageCode === "te-IN"
-        ? (process.env.SARVAM_SPEAKER_TE || "kavitha_te_conversation").trim()
-        : (process.env.SARVAM_SPEAKER_EN || "simran_en_customer").trim();
+          ? (process.env.SARVAM_SPEAKER_TE || "kavitha_te_conversation").trim()
+          : (process.env.SARVAM_SPEAKER_EN || "simran_en_customer").trim();
+
+    const cacheKey = `${languageCode}:${speaker}:${cleanText}`;
+    const cachedAudio = ttsMemoryCache.get(cacheKey);
+    if (cachedAudio) {
+      return res.json({
+        success: true,
+        audioBase64: cachedAudio,
+        format: "mp3",
+        language: languageCode,
+        cached: true,
+      });
+    }
 
     console.log(`[Speak] Generating ${languageCode} speech (${cleanText.length} chars) with ${speaker}`);
 
     const audioBase64 = await generateSpeech(cleanText, languageCode, speaker);
+
+    if (ttsMemoryCache.size >= MAX_TTS_CACHE_ITEMS) {
+      const oldestKey = ttsMemoryCache.keys().next().value;
+      if (oldestKey) ttsMemoryCache.delete(oldestKey);
+    }
+    ttsMemoryCache.set(cacheKey, audioBase64);
 
     return res.json({
       success: true,

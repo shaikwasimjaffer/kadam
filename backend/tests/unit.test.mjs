@@ -1526,7 +1526,7 @@ test("Test AN: Missing or empty SARVAM_API_KEY returns SERVICE_NOT_CONFIGURED (5
         (err) => {
           assert.equal(err.statusCode, 503);
           assert.equal(err.code, "SERVICE_NOT_CONFIGURED");
-          assert.match(err.message, /AI assistance is unavailable because the API key is not set/);
+          assert.match(err.message, /Key not set/i);
           return true;
         }
       );
@@ -1548,7 +1548,7 @@ test("Test AN: Missing or empty SARVAM_API_KEY returns SERVICE_NOT_CONFIGURED (5
         (err) => {
           assert.equal(err.status, 503);
           assert.equal(err.code, "SERVICE_NOT_CONFIGURED");
-          assert.match(err.message, /AI assistance is unavailable because the API key is not set/);
+          assert.match(err.message, /Key not set/i);
           return true;
         }
       );

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Volume2 } from 'lucide-react';
 import { ApiError, synthesizeSpeech, type SupportedLanguage } from '../services/api';
 import type { UIStrings } from '../i18n';
 
@@ -6,10 +7,14 @@ interface AudioPlayerProps {
   text: string;
   language: SupportedLanguage;
   strings: UIStrings;
+  variant?: 'pill' | 'icon';
 }
 
 let activeGlobalAudio: HTMLAudioElement | null = null;
 let activeGlobalSetState: ((st: 'idle' | 'loading' | 'playing' | 'paused') => void) | null = null;
+
+const globalAudioCache = new Map<string, string>();
+const inFlightPrefetch = new Map<string, Promise<string>>();
 
 function sliceSafeUtf16(input: string, maxUnits: number): string {
   if (input.length <= maxUnits) return input;
@@ -21,17 +26,51 @@ function sliceSafeUtf16(input: string, maxUnits: number): string {
   return input.slice(0, end);
 }
 
+function getAudioSrc(text: string, language: SupportedLanguage): Promise<string> {
+  const safeText = sliceSafeUtf16(text.trim(), 2000);
+  const cacheKey = `${language}:${safeText}`;
+  const cached = globalAudioCache.get(cacheKey);
+  if (cached) {
+    return Promise.resolve(cached);
+  }
+  const pending = inFlightPrefetch.get(cacheKey);
+  if (pending) {
+    return pending;
+  }
+  const fetchPromise = synthesizeSpeech(safeText, language)
+    .then((res) => {
+      const src = `data:audio/mpeg;base64,${res.audioBase64}`;
+      globalAudioCache.set(cacheKey, src);
+      inFlightPrefetch.delete(cacheKey);
+      return src;
+    })
+    .catch((err) => {
+      inFlightPrefetch.delete(cacheKey);
+      throw err;
+    });
+
+  inFlightPrefetch.set(cacheKey, fetchPromise);
+  return fetchPromise;
+}
+
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   text,
   language,
   strings,
+  variant = 'icon',
 }) => {
   const [state, setState] = useState<'idle' | 'loading' | 'playing' | 'paused'>('idle');
   const [hasError, setHasError] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const cachedSrcRef = useRef<string | null>(null);
-  const cachedKeyRef = useRef<string>('');
+
+  // Background prefetch audio as soon as the response card renders
+  useEffect(() => {
+    if (!text || text.trim().length === 0) return;
+    getAudioSrc(text, language).catch(() => {
+      // Non-blocking prefetch error; manual click will report any persistent failure
+    });
+  }, [text, language]);
 
   useEffect(() => {
     return () => {
@@ -77,19 +116,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       return;
     }
 
-    const cacheKey = `${language}:${text}`;
-
     try {
-      let src = cachedKeyRef.current === cacheKey ? cachedSrcRef.current : null;
-
-      if (!src) {
-        setState('loading');
-        const truncated = sliceSafeUtf16(text, 2400);
-        const res = await synthesizeSpeech(truncated, language);
-        src = `data:audio/mpeg;base64,${res.audioBase64}`;
-        cachedSrcRef.current = src;
-        cachedKeyRef.current = cacheKey;
-      }
+      setState('loading');
+      const src = await getAudioSrc(text, language);
 
       const audio = new Audio(src);
       audioRef.current = audio;
@@ -147,6 +176,45 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       }
     }
   };
+
+  if (variant === 'icon') {
+    return (
+      <div className="audio-control-inline">
+        <button
+          type="button"
+          className={`msg-action-icon-btn ${state === 'playing' ? 'active' : ''}`}
+          onClick={handleTogglePlay}
+          disabled={state === 'loading'}
+          aria-label={
+            state === 'playing'
+              ? strings.pauseAudio
+              : state === 'loading'
+              ? strings.listeningAudio
+              : strings.listenToResponse
+          }
+          title={
+            state === 'playing'
+              ? strings.pauseAudio
+              : state === 'loading'
+              ? strings.listeningAudio
+              : strings.listenToResponse
+          }
+        >
+          {state === 'loading' ? (
+            <span className="civic-spinner-sm" style={{ width: 14, height: 14, borderWidth: 2 }} aria-hidden="true" />
+          ) : (
+            <Volume2 size={16} />
+          )}
+        </button>
+
+        {hasError && (
+          <span className="audio-error-text" role="alert">
+            {errorMessage || strings.audioUnavailable}
+          </span>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="audio-control-inline">

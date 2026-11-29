@@ -84,6 +84,49 @@ export interface UIStrings {
   providerUnavailable: string;
   providerTimeout: string;
   apiNoticeUnconfigured: string;
+  badgeVerifiedGuidance: string;
+  badgeInformationNeeded: string;
+  badgeScopeNotice: string;
+  followUpClarificationLabel: string;
+
+  // Redesign Navigation & Hero Strings
+  brandTagline: string;
+  welcomeHeading: string;
+  sloganTitle: string;
+  sloganSubtext: string;
+  navAskKadam: string;
+  navMyCases: string;
+  recentConversations: string;
+  noRecentConversations: string;
+  activeCaseBadge: string;
+  typeQuestionPrompt: string;
+  hideTypeQuestion: string;
+  cardScholarshipTitle: string;
+  cardScholarshipSub: string;
+  cardPanTitle: string;
+  cardPanSub: string;
+  cardPassportTitle: string;
+  cardPassportSub: string;
+
+  // Redesign Home Screen & Service Hubs Strings
+  portalAuthorityBanner: string;
+  portalOfficialBadge: string;
+  portalLiveStatus: string;
+  panHubDept: string;
+  panHubStatus: string;
+  panHubDesc: string;
+  passportHubDept: string;
+  passportHubStatus: string;
+  passportHubDesc: string;
+  nspHubDept: string;
+  nspHubStatus: string;
+  nspHubDesc: string;
+  voiceConsoleTitle: string;
+  voiceConsoleSubtitle: string;
+  voiceConsolePrompt: string;
+  quickActionHeading: string;
+  guardrailsBanner: string;
+  openServiceDesk: string;
 }
 
 export const STRINGS: Record<SupportedLanguage, UIStrings> = {
@@ -176,7 +219,7 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
 
     trustNotice: 'Never share OTPs, passwords or bank details.',
     independentToolDisclaimer:
-      'Kadam is an independent assistance tool, not an official government portal. Kadam explains official procedures and points you to verified government websites. Kadam does not directly access or modify live government application records.',
+      'Kadam is an independent civic assistance tool that explains official procedures and points to verified government portals.',
 
     analyzingResponse: 'Checking official department instructions...',
     genericError: 'Unable to get an answer right now. Please try again.',
@@ -187,13 +230,54 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
       'No microphone was detected. Please connect a microphone or type below.',
     noSpeechDetected:
       'No clear speech was heard. Please tap the microphone to try again or type your message.',
-    voiceNotConfigured: 'Voice recognition is not configured.',
-    aiNotConfigured: 'AI assistance is unavailable because the API key is not set.',
-    ttsNotConfigured: 'Voice playback is currently unavailable.',
+    voiceNotConfigured: 'Key not set',
+    aiNotConfigured: 'Key not set',
+    ttsNotConfigured: 'Key not set',
     invalidApiKey: 'Invalid API key or unauthorized access.',
     providerUnavailable: 'The AI service is temporarily unavailable. Please try again shortly.',
     providerTimeout: 'The request timed out. Please try again.',
-    apiNoticeUnconfigured: 'API Key Not Set (Offline Mode)',
+    apiNoticeUnconfigured: 'Key not set',
+    badgeVerifiedGuidance: 'Verified Guidance',
+    badgeInformationNeeded: 'Information Needed',
+    badgeScopeNotice: 'Note / Scope Notice',
+    followUpClarificationLabel: 'Follow-up clarification:',
+
+    brandTagline: 'Your Citizen Assistance Companion',
+    welcomeHeading: 'Hi, welcome to Kadam',
+    sloganTitle: 'Your Voice. Your Rights.',
+    sloganSubtext: 'Get clear guidance for government services from Scholarships, PAN and Passport.',
+    navAskKadam: 'Ask Kadam', 
+    navMyCases: 'My Cases',
+    recentConversations: 'Recents',
+    noRecentConversations: 'No recent conversations yet',
+    activeCaseBadge: 'Active Case',
+    typeQuestionPrompt: 'Type your question instead',
+    hideTypeQuestion: 'Hide text input',
+    cardScholarshipTitle: 'Am I eligible for a scholarship?',
+    cardScholarshipSub: 'NSP guidance and support',
+    cardPanTitle: 'How do I apply for a PAN card?',
+    cardPanSub: 'Application and services',
+    cardPassportTitle: 'What are the steps for a passport?',
+    cardPassportSub: 'Application, status and more',
+
+    portalAuthorityBanner: 'National Citizen Assistance Portal • Digital Public Infrastructure Guidance',
+    portalOfficialBadge: 'Rule-Engine Grounded in Official Department Guidelines',
+    portalLiveStatus: 'Operational',
+    panHubDept: 'Income Tax Dept • NSDL / UTIITSL',
+    panHubStatus: 'Active • Instant e-PAN & Form 49A/CR',
+    panHubDesc: 'Official guidance for new PAN applications, instant 10-minute e-PAN, minor applications, and name/address corrections.',
+    passportHubDept: 'Ministry of External Affairs (MEA)',
+    passportHubStatus: 'Active • Normal & Tatkaal Scheme',
+    passportHubDesc: 'Verified procedures for fresh passports, Tatkaal eligibility, police verification tracking, and appointment booking.',
+    nspHubDept: 'Ministry of Electronics & IT • NSP 2.0',
+    nspHubStatus: 'Active • AY 2024-25 Schemes Open',
+    nspHubDesc: 'Step-by-step guidance for Pre/Post-Matric scholarships, defective application correction, INO/DNO verification, and PFMS tracking.',
+    voiceConsoleTitle: 'Speak Your Problem Naturally',
+    voiceConsoleSubtitle: 'Instant multilingual AI assistance in Hindi, Telugu, and Indian English',
+    voiceConsolePrompt: 'Tap the microphone to speak your question or notice details',
+    quickActionHeading: 'Quick Actions',
+    guardrailsBanner: 'Strict Verification: Kadam cites official government sources only and never asks for OTPs, passwords, or personal documents.',
+    openServiceDesk: 'Open Hub →',
   },
 
   'te-IN': {
@@ -285,7 +369,7 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
 
     trustNotice: 'OTPలు, పాస్‌వర్డ్‌లు లేదా బ్యాంక్ వివరాలను ఎప్పుడూ పంచుకోవద్దు.',
     independentToolDisclaimer:
-      'కదం ఒక స్వతంత్ర పౌర సహాయక డెస్క్, ఇది ప్రభుత్వ అధికారిక పోర్టల్ కాదు. కదం అధికారిక సమాచారాన్ని వివరిస్తుంది మరియు ప్రభుత్వ వెబ్‌సైట్‌లకు మార్గదర్శనం చేస్తుంది. కదం లైవ్ దరఖాస్తు రికార్డులను నేరుగా మార్చదు లేదా యాక్సెస్ చేయదు.',
+      'కదం అధికారిక విధానాలను వివరిస్తూ ధృవీకరించబడిన ప్రభుత్వ పోర్టల్‌లకు మార్గదర్శనం చేసే స్వతంత్ర పౌర సహాయ సాధనం.',
 
     analyzingResponse: 'అధికారిక శాఖల మార్గదర్శకాలను తనిఖీ చేస్తున్నాము...',
     genericError: 'ప్రస్తుతం స్పందన లభించలేదు. దయచేసి మళ్లీ ప్రయత్నించండి.',
@@ -296,13 +380,54 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
       'మైక్రోఫోన్ కనుగొనబడలేదు. దయచేసి మైక్రోఫోన్ కనెక్ట్ చేయండి లేదా క్రింద టైప్ చేయండి.',
     noSpeechDetected:
       'మాటలు స్పష్టంగా వినబడలేదు. దయచేసి మైక్రోఫోన్ నొక్కి మళ్లీ మాట్లాడండి లేదా టైప్ చేయండి.',
-    voiceNotConfigured: 'వాయిస్ రికగ్నిషన్ కాన్ఫిగర్ చేయబడలేదు.',
-    aiNotConfigured: 'API కీ కాన్ఫిగర్ చేయనందున AI సహాయం అందుబాటులో లేదు.',
-    ttsNotConfigured: 'వాయిస్ ప్లేబ్యాక్ ప్రస్తుతం అందుబాటులో లేదు.',
+    voiceNotConfigured: 'కీ (Key) సెట్ చేయలేదు.',
+    aiNotConfigured: 'కీ (Key) సెట్ చేయలేదు.',
+    ttsNotConfigured: 'కీ (Key) సెట్ చేయలేదు.',
     invalidApiKey: 'చెల్లని API కీ లేదా అనుమతి లేని యాక్సెస్.',
     providerUnavailable: 'AI సేవ తాత్కాలికంగా అందుబాటులో లేదు. దయచేసి కాసేపటి తర్వాత ప్రయత్నించండి.',
     providerTimeout: 'సమయం ముగిసింది. దయచేసి మళ్లీ ప్రయత్నించండి.',
     apiNoticeUnconfigured: 'API కీ సెట్ చేయలేదు (ఆఫ్‌లైన్ మోడ్)',
+    badgeVerifiedGuidance: 'ధృవీకరించబడిన మార్గదర్శకం',
+    badgeInformationNeeded: 'మరిన్ని వివరాలు అవసరం',
+    badgeScopeNotice: 'పరిధి గమనిక',
+    followUpClarificationLabel: 'తదుపరి స్పష్టీకరణ:',
+
+    brandTagline: 'మీ పౌర సహాయ సహచరి',
+    welcomeHeading: 'నమస్కారం, కదమ్‌కు స్వాగతం',
+    sloganTitle: 'మీ గొంతు. మీ హక్కులు.',
+    sloganSubtext: 'స్కాలర్‌షిప్‌లు, పాన్ మరియు పాస్‌పోర్ట్ వంటి ప్రభుత్వ సేవల కోసం స్పష్టమైన మార్గదర్శకత్వం పొందండి.',
+    navAskKadam: 'కదమ్‌ను అడగండి',
+    navMyCases: 'నా సమస్యలు',
+    recentConversations: 'ఇటీవలివి',
+    noRecentConversations: 'ఇంకా సంభాషణలు లేవు',
+    activeCaseBadge: 'ప్రస్తుత సమస్య',
+    typeQuestionPrompt: 'టైప్ చేసి అడగండి',
+    hideTypeQuestion: 'టైపింగ్ దాచండి',
+    cardScholarshipTitle: 'స్కాలర్‌షిప్‌కు నేను అర్హుడినా?',
+    cardScholarshipSub: 'NSP మార్గదర్శకం మరియు సహాయం',
+    cardPanTitle: 'పాన్ కార్డ్ కోసం ఎలా దరఖాస్తు చేయాలి?',
+    cardPanSub: 'దరఖాస్తు మరియు సేవలు',
+    cardPassportTitle: 'పాస్‌పోర్ట్ కోసం దశలు ఏమిటి?',
+    cardPassportSub: 'దరఖాస్తు, స్థితి మరియు మరిన్ని',
+
+    portalAuthorityBanner: 'జాతీయ పౌర సహాయ పోర్టల్ • డిజిటల్ పబ్లిక్ ఇన్‌ఫ్రాస్ట్రక్చర్ మార్గదర్శకం',
+    portalOfficialBadge: 'అధికారిక ప్రభుత్వ మార్గదర్శకాల ఆధారంగా రూపొందించబడింది',
+    portalLiveStatus: 'సక్రియంగా ఉంది',
+    panHubDept: 'ఆదాయపు పన్ను శాఖ • NSDL / UTIITSL',
+    panHubStatus: 'సక్రియం • తక్షణ e-PAN & ఫారం 49A/CR',
+    panHubDesc: 'కొత్త పాన్ కార్డ్, తక్షణ 10 నిమిషాల e-PAN, మైనర్ దరఖాస్తులు మరియు పేరు/చిరునామా దిద్దుబాటు కోసం అధికారిక మార్గదర్శకం.',
+    passportHubDept: 'విదేశీ వ్యవహారాల మంత్రిత్వ శాఖ (MEA)',
+    passportHubStatus: 'సక్రియం • సాధారణ & తత్కాల్ స్కీమ్',
+    passportHubDesc: 'కొత్త పాస్‌పోర్ట్, తత్కాల్ నిబంధనలు, పోలీస్ వెరిఫికేషన్ ట్రాకింగ్ మరియు అపాయింట్‌మెంట్స్ కోసం ధృవీకరించబడిన సమాచారం.',
+    nspHubDept: 'ఎలక్ట్రానిక్స్ & IT మంత్రిత్వ శాఖ • NSP 2.0',
+    nspHubStatus: 'సక్రియం • AY 2024-25 పథకాలు తెరిచి ఉన్నాయి',
+    nspHubDesc: 'ప్రీ/పోస్ట్-మెట్రిక్ స్కాలర్‌షిప్‌లు, లోపభూయిష్ట దరఖాస్తు సరిదిద్దడం, INO/DNO వెరిఫికేషన్ మరియు PFMS ట్రాకింగ్ వివరాలు.',
+    voiceConsoleTitle: 'మీ సమస్యను సహజంగా మాట్లాడండి',
+    voiceConsoleSubtitle: 'తెలుగు, హిందీ మరియు ఇంగ్లీష్‌లో తక్షణ వాయిస్ AI సహాయం',
+    voiceConsolePrompt: 'మీ సమస్య లేదా నోటీసు వివరాలు చెప్పడానికి మైక్రోఫోన్ నొక్కండి',
+    quickActionHeading: 'శీఘ్ర ఎంపికలు',
+    guardrailsBanner: 'కచ్చితమైన ధృవీకరణ: కదం అధికారిక ప్రభుత్వ సమాచారాన్ని మాత్రమే అందిస్తుంది, OTPలు లేదా పాస్‌వర్డ్‌లను ఎప్పుడూ అడగదు.',
+    openServiceDesk: 'హబ్‌ను తెరవండి →',
   },
 
   'hi-IN': {
@@ -394,7 +519,7 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
 
     trustNotice: 'OTP, पासवर्ड या बैंक विवरण कभी साझा न करें।',
     independentToolDisclaimer:
-      'कदम एक स्वतंत्र नागरिक सहायता डेस्क है, यह कोई आधिकारिक सरकारी पोर्टल नहीं है। कदम आधिकारिक प्रक्रियाओं की व्याख्या करता है और आपको सत्यापित सरकारी वेबसाइटों तक निर्देशित करता है। कदम आपके लाइव आवेदन रिकॉर्ड को सीधे एक्सेस या संशोधित नहीं करता है।',
+      'कदम एक स्वतंत्र नागरिक सहायता साधन है जो आधिकारिक प्रक्रियाओं को समझाता है और सत्यापित सरकारी पोर्टलों पर निर्देशित करता है।',
 
     analyzingResponse: 'आधिकारिक विभागीय दिशानिर्देशों की जांच की जा रही है...',
     genericError: 'वर्तमान में उत्तर नहीं मिल सका। कृपया पुनः प्रयास करें।',
@@ -405,12 +530,53 @@ export const STRINGS: Record<SupportedLanguage, UIStrings> = {
       'कोई माइक्रोफ़ोन नहीं मिला। कृपया माइक्रोफ़ोन कनेक्ट करें या नीचे टाइप करें।',
     noSpeechDetected:
       'कोई स्पष्ट आवाज़ नहीं सुनी गई। कृपया फिर से बोलने के लिए टैप करें या टाइप करें।',
-    voiceNotConfigured: 'वॉइस रिकग्निशन कॉन्फ़िगर नहीं है।',
-    aiNotConfigured: 'AI सहायता उपलब्ध नहीं है क्योंकि API की (Key) सेट नहीं है।',
-    ttsNotConfigured: 'वॉइस प्लेबैक वर्तमान में उपलब्ध नहीं है।',
+    voiceNotConfigured: 'की (Key) सेट नहीं है।',
+    aiNotConfigured: 'की (Key) सेट नहीं है।',
+    ttsNotConfigured: 'की (Key) सेट नहीं है।',
     invalidApiKey: 'अमान्य API कुंजी (Key) या अनधिकृत एक्सेस।',
     providerUnavailable: 'AI सेवा अस्थायी रूप से अनुपलब्ध है। कृपया कुछ समय बाद पुनः प्रयास करें।',
     providerTimeout: 'अनुरोध का समय समाप्त हो गया। कृपया पुनः प्रयास करें।',
     apiNoticeUnconfigured: 'API कुंजी सेट नहीं है (ऑफ़लाइन मोड)',
+    badgeVerifiedGuidance: 'सत्यापित मार्गदर्शन',
+    badgeInformationNeeded: 'अतिरिक्त जानकारी आवश्यक',
+    badgeScopeNotice: 'दायरा सूचना / नोट',
+    followUpClarificationLabel: 'अतिरिक्त स्पष्टीकरण:',
+
+    brandTagline: 'आपका नागरिक सहायता साथी',
+    welcomeHeading: 'नमस्ते, कदम में आपका स्वागत है',
+    sloganTitle: 'आपकी आवाज़। आपके अधिकार।',
+    sloganSubtext: 'स्कॉलरशिप, पैन और पासपोर्ट जैसी सरकारी सेवाओं के लिए स्पष्ट मार्गदर्शन प्राप्त करें।',
+    navAskKadam: 'कदम से पूछें',
+    navMyCases: 'मेरे मामले',
+    recentConversations: 'हाल के',
+    noRecentConversations: 'अभी कोई बातचीत नहीं है',
+    activeCaseBadge: 'सक्रिय मामला',
+    typeQuestionPrompt: 'टाइप करके पूछें',
+    hideTypeQuestion: 'टाइपिंग छिपाएं',
+    cardScholarshipTitle: 'क्या मैं स्कॉलरशिप के लिए पात्र हूँ?',
+    cardScholarshipSub: 'NSP मार्गदर्शन और सहायता',
+    cardPanTitle: 'पैन कार्ड के लिए कैसे आवेदन करें?',
+    cardPanSub: 'आवेदन और सेवाएँ',
+    cardPassportTitle: 'पासपोर्ट के लिए क्या चरण हैं?',
+    cardPassportSub: 'आवेदन, स्थिति और अधिक',
+
+    portalAuthorityBanner: 'राष्ट्रीय नागरिक सहायता पोर्टल • डिजिटल पब्लिक इंफ्रास्ट्रक्चर मार्गदर्शन',
+    portalOfficialBadge: 'आधिकारिक सरकारी दिशानिर्देशों पर आधारित नियम प्रणाली',
+    portalLiveStatus: 'सक्रिय एवं चालू',
+    panHubDept: 'आयकर विभाग • NSDL / UTIITSL',
+    panHubStatus: 'सक्रिय • तत्काल e-PAN एवं फॉर्म 49A/CR',
+    panHubDesc: 'नए पैन कार्ड, 10-मिनट तत्काल e-PAN, नाबालिग (माइनर) आवेदन तथा नाम/पते में सुधार हेतु आधिकारिक दिशानिर्देश।',
+    passportHubDept: 'विदेश मंत्रालय (MEA)',
+    passportHubStatus: 'सक्रिय • सामान्य एवं तत्काल योजना',
+    passportHubDesc: 'नए पासपोर्ट, तत्काल पात्रता, पुलिस सत्यापन (PV) ट्रैकिंग एवं अपॉइंटमेंट हेतु सत्यापित प्रक्रियाएं।',
+    nspHubDept: 'इलेक्ट्रॉनिक्स एवं सूचना प्रौद्योगिकी मंत्रालय • NSP 2.0',
+    nspHubStatus: 'सक्रिय • सत्र 2024-25 योजनाएं खुली हैं',
+    nspHubDesc: 'प्री/पोस्ट-मैट्रिक छात्रवृत्ति, डिफेक्टिव आवेदन सुधार, INO/DNO सत्यापन विलंब एवं PFMS भुगतान ट्रैकिंग।',
+    voiceConsoleTitle: 'अपनी समस्या सहज भाषा में बोलें',
+    voiceConsoleSubtitle: 'हिन्दी, तेलुगु और अंग्रेज़ी में तुरंत बहुभाषी AI सहायता',
+    voiceConsolePrompt: 'अपनी समस्या या सरकारी नोटिस का विवरण बोलने के लिए माइक टैप करें',
+    quickActionHeading: 'त्वरित विकल्प',
+    guardrailsBanner: 'सख्त सत्यापन: कदम केवल आधिकारिक सरकारी स्रोतों का हवाला देता है और कभी भी OTP, पासवर्ड या निजी दस्तावेज़ नहीं मांगता।',
+    openServiceDesk: 'हब खोलें →',
   },
 };

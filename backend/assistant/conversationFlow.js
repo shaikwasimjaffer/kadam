@@ -88,7 +88,7 @@ function mapSarvamError(err) {
   if (err?.status === 503 || err?.code === "SERVICE_NOT_CONFIGURED") {
     return new AssistError(
       503,
-      "AI assistance is unavailable because the API key is not set.",
+      "Key not set.",
       "SERVICE_NOT_CONFIGURED",
       { service: "chat" }
     );
@@ -165,7 +165,7 @@ export async function processAssistTurn({
   if (!chatClient && !(process.env.SARVAM_API_KEY || "").trim()) {
     throw new AssistError(
       503,
-      "AI assistance is unavailable because the API key is not set.",
+      "Key not set.",
       "SERVICE_NOT_CONFIGURED",
       { service: "chat" }
     );

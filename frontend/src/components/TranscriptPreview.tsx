@@ -33,10 +33,10 @@ export const TranscriptPreview: React.FC<TranscriptPreviewProps> = ({
         <span className="transcript-lang-badge">
           {detectedLanguage ||
             (languageCode === 'hi-IN'
-              ? 'Hindi'
+              ? strings.languageHi
               : languageCode === 'te-IN'
-              ? 'Telugu'
-              : 'English')}
+              ? strings.languageTe
+              : strings.languageEn)}
         </span>
       </div>
 

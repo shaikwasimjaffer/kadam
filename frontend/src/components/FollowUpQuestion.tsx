@@ -17,7 +17,7 @@ export const FollowUpQuestion: React.FC<FollowUpQuestionProps> = ({
   return (
     <div className="guidance-document" role="region" aria-label="Follow-up question">
       <div className="guidance-top-row">
-        <span className="desk-guidance-badge">Information Needed</span>
+        <span className="desk-guidance-badge">{strings.badgeInformationNeeded}</span>
         <AudioPlayer
           text={question}
           language={language}

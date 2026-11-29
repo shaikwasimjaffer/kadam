@@ -10,7 +10,7 @@ export const SARVAM_CHAT_MODEL = "sarvam-105b-conversations";
 export async function generateChatCompletionWithMeta(messages) {
   const apiKey = (process.env.SARVAM_API_KEY || "").trim();
   if (!apiKey) {
-    const err = new Error("AI assistance is unavailable because the API key is not set.");
+    const err = new Error("Key not set.");
     err.status = 503;
     err.code = "SERVICE_NOT_CONFIGURED";
     throw err;

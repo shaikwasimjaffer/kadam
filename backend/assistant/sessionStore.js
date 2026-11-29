@@ -14,8 +14,10 @@ export function getMaxSessionTurns() {
 }
 
 export function normalizeLanguage(language) {
-  if (language === "hi-IN" || language === "hi") return "hi-IN";
-  if (language === "te-IN" || language === "te") return "te-IN";
+  if (typeof language !== "string") return "en-IN";
+  const lower = language.trim().toLowerCase();
+  if (lower === "hi-in" || lower === "hi" || lower.startsWith("hin")) return "hi-IN";
+  if (lower === "te-in" || lower === "te" || lower.startsWith("tel")) return "te-IN";
   return "en-IN";
 }
 

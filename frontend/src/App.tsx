@@ -12,10 +12,115 @@ import {
 } from './services/api';
 import { STRINGS, type UIStrings } from './i18n';
 import { LanguageSelector } from './components/LanguageSelector';
-import { ServiceSelector } from './components/ServiceSelector';
 import { VoiceRecorder } from './components/VoiceRecorder';
-import { TranscriptPreview } from './components/TranscriptPreview';
 import { ChatMessage, type ConversationItem } from './components/ChatMessage';
+import { Sidebar } from './components/Sidebar';
+
+export interface SavedCase {
+  id: string; // sessionId
+  title: string;
+  serviceId: SupportedServiceId | null;
+  issueType: string | null;
+  messages: ConversationItem[];
+  facts: SessionFacts | null;
+  language: SupportedLanguage;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const CASES_STORAGE_KEY = 'kadam_saved_cases_v1';
+
+function loadSavedCases(): SavedCase[] {
+  try {
+    const raw = window.localStorage.getItem(CASES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return [];
+}
+
+function persistSavedCases(cases: SavedCase[]) {
+  try {
+    window.localStorage.setItem(CASES_STORAGE_KEY, JSON.stringify(cases));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+const ACTIVE_CASE_STORAGE_KEY = 'kadam_active_case_id';
+
+export interface ParsedRoute {
+  view: 'ask' | 'my-cases';
+  caseId: string | null;
+}
+
+function parseCurrentRoute(): ParsedRoute {
+  try {
+    const pathname = window.location.pathname;
+    const searchParams = new URLSearchParams(window.location.search);
+
+    // 1. Path match: /case/:id
+    const caseMatch = pathname.match(/^\/case\/([^/]+)/);
+    if (caseMatch && caseMatch[1]) {
+      return { view: 'ask', caseId: decodeURIComponent(caseMatch[1]) };
+    }
+
+    // 2. Query param: ?case=:id
+    const qCase = searchParams.get('case');
+    if (qCase) {
+      return { view: 'ask', caseId: qCase };
+    }
+
+    // 3. Path match: /cases or query ?view=my-cases
+    if (pathname === '/cases' || searchParams.get('view') === 'my-cases') {
+      return { view: 'my-cases', caseId: null };
+    }
+
+    // 4. If at root '/', check if active case ID was preserved in localStorage
+    if (pathname === '/' || pathname === '') {
+      const activeId = window.localStorage.getItem(ACTIVE_CASE_STORAGE_KEY);
+      if (activeId) {
+        return { view: 'ask', caseId: activeId };
+      }
+    }
+  } catch {
+    // Ignore route parse errors
+  }
+  return { view: 'ask', caseId: null };
+}
+
+function updateBrowserRoute(view: 'ask' | 'my-cases', caseId: string | null, replace: boolean = false) {
+  try {
+    let targetPath = '/';
+    if (view === 'my-cases') {
+      targetPath = '/cases';
+    } else if (caseId) {
+      targetPath = `/case/${encodeURIComponent(caseId)}`;
+    }
+
+    if (caseId) {
+      window.localStorage.setItem(ACTIVE_CASE_STORAGE_KEY, caseId);
+    } else {
+      window.localStorage.removeItem(ACTIVE_CASE_STORAGE_KEY);
+    }
+
+    if (window.location.pathname !== targetPath) {
+      if (replace) {
+        window.history.replaceState({ view, caseId }, '', targetPath);
+      } else {
+        window.history.pushState({ view, caseId }, '', targetPath);
+      }
+    }
+  } catch {
+    // Ignore history API errors
+  }
+}
 
 interface PendingTranscript {
   text: string;
@@ -42,13 +147,23 @@ function loadSavedUiLanguage(): SupportedLanguage {
   return 'en-IN';
 }
 
+function normalizeToSupportedLanguage(val: unknown): SupportedLanguage | null {
+  if (typeof val !== 'string') return null;
+  const c = val.toLowerCase().trim();
+  if (c === 'te-in' || c === 'te' || c.startsWith('tel')) return 'te-IN';
+  if (c === 'hi-in' || c === 'hi' || c.startsWith('hin')) return 'hi-IN';
+  if (c === 'en-in' || c === 'en' || c.startsWith('eng')) return 'en-IN';
+  return null;
+}
+
 function resolveSupportedVoiceLanguage(
   languageCode: string | undefined,
   transcriptText: string,
   fallbackLanguage: SupportedLanguage
 ): SupportedLanguage {
-  if (isSupportedLanguage(languageCode)) {
-    return languageCode;
+  const normalized = normalizeToSupportedLanguage(languageCode);
+  if (normalized) {
+    return normalized;
   }
   if (/[\u0900-\u097F]/.test(transcriptText)) {
     return 'hi-IN';
@@ -59,10 +174,10 @@ function resolveSupportedVoiceLanguage(
   return fallbackLanguage;
 }
 
-function getLanguageDisplayLabel(lang: SupportedLanguage): string {
-  if (lang === 'hi-IN') return 'Hindi';
-  if (lang === 'te-IN') return 'Telugu';
-  return 'English';
+function getLanguageDisplayLabel(lang: SupportedLanguage, strings: UIStrings): string {
+  if (lang === 'hi-IN') return strings.languageHi;
+  if (lang === 'te-IN') return strings.languageTe;
+  return strings.languageEn;
 }
 
 function formatServiceDisplayName(serviceId: string | null | undefined, strings: UIStrings): string | null {
@@ -82,6 +197,25 @@ function formatIssueDisplayName(issue: string | null | undefined): string | null
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function deriveCaseTitle(
+  existingTitle: string | undefined,
+  firstMessage: string | undefined,
+  serviceId: SupportedServiceId | null | undefined,
+  issueType: string | null | undefined,
+  strings: UIStrings
+): string {
+  const issueName = formatIssueDisplayName(issueType);
+  if (issueName) return issueName;
+  const serviceName = formatServiceDisplayName(serviceId, strings);
+  if (serviceName) return serviceName;
+  if (existingTitle && existingTitle !== 'New Inquiry') return existingTitle;
+  if (firstMessage) {
+    const clean = firstMessage.trim();
+    return clean.length > 36 ? `${clean.slice(0, 36)}...` : clean;
+  }
+  return 'New Inquiry';
+}
+
 export const App: React.FC = () => {
   // Citizen-selected interface language: defaults to English, persisted safely in localStorage
   const [uiLanguage, setUiLanguage] = useState<SupportedLanguage>(loadSavedUiLanguage);
@@ -95,12 +229,36 @@ export const App: React.FC = () => {
     }
   }, [uiLanguage]);
 
-  const [selectedService, setSelectedService] = useState<SupportedServiceId | null>(null);
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ConversationItem[]>([]);
-  const [currentFacts, setCurrentFacts] = useState<SessionFacts | null>(null);
+  // Load saved cases from localStorage
+  const [savedCases, setSavedCases] = useState<SavedCase[]>(loadSavedCases);
+
+  // Synchronously parse current route & check for active case to prevent redirecting to homepage on reload
+  const [currentRoute] = useState<ParsedRoute>(parseCurrentRoute);
+  const initialCase = currentRoute.caseId
+    ? savedCases.find((c) => c.id === currentRoute.caseId) || null
+    : null;
+
+  const [selectedService, setSelectedService] = useState<SupportedServiceId | null>(
+    () => initialCase?.serviceId || null
+  );
+  const [sessionId, setSessionId] = useState<string | null>(
+    () => initialCase?.id || null
+  );
+  const [messages, setMessages] = useState<ConversationItem[]>(
+    () => initialCase?.messages || []
+  );
+  const [currentFacts, setCurrentFacts] = useState<SessionFacts | null>(
+    () => initialCase?.facts || null
+  );
+  const [sidebarNav, setSidebarNav] = useState<'ask' | 'my-cases'>(
+    () => currentRoute.view
+  );
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
+  const [showTypedInput, setShowTypedInput] = useState<boolean>(false);
 
   const [textInput, setTextInput] = useState<string>('');
+  const [dockedComposerMode, setDockedComposerMode] = useState<'voice' | 'text'>('voice');
+  const [dockedVoiceLanguage, setDockedVoiceLanguage] = useState<SupportedLanguage | null>(null);
   const [pendingTranscript, setPendingTranscript] = useState<PendingTranscript | null>(null);
 
   const [isSending, setIsSending] = useState<boolean>(false);
@@ -110,17 +268,31 @@ export const App: React.FC = () => {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Initialize fresh session ONLY on mount (changing uiLanguage does NOT wipe the case or recreate session)
+  // Sync initial URL on mount if case was loaded or view was parsed
+  useEffect(() => {
+    if (initialCase) {
+      updateBrowserRoute('ask', initialCase.id, true);
+    } else if (currentRoute.view === 'my-cases') {
+      updateBrowserRoute('my-cases', null, true);
+    } else {
+      updateBrowserRoute('ask', null, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Initialize fresh session ONLY on mount IF we do not already have an active/restored case session
   useEffect(() => {
     let active = true;
-    createAssistSession(uiLanguage)
-      .then((session) => {
-        if (!active) return;
-        setSessionId(session.sessionId);
-      })
-      .catch(() => {
-        if (active) setSessionId(null);
-      });
+    if (!sessionId) {
+      createAssistSession(uiLanguage)
+        .then((session) => {
+          if (!active) return;
+          setSessionId(session.sessionId);
+        })
+        .catch(() => {
+          if (active) setSessionId(null);
+        });
+    }
 
     fetchHealth()
       .then((health) => {
@@ -145,13 +317,22 @@ export const App: React.FC = () => {
   }, [messages, isSending]);
 
   // "New Case" button handler: returns cleanly to State A (Welcome Screen) with fresh session
-  const startFreshSession = useCallback(async () => {
+  const startFreshSession = useCallback(async (pushRoute: boolean = true) => {
     setErrorMessage(null);
     setPendingTranscript(null);
     setMessages([]);
     setCurrentFacts(null);
     setTextInput('');
+    setDockedComposerMode('voice');
+    setDockedVoiceLanguage(null);
     setSelectedService(null);
+    setSidebarNav('ask');
+    setShowTypedInput(false);
+    setIsMobileSidebarOpen(false);
+
+    if (pushRoute) {
+      updateBrowserRoute('ask', null, false);
+    }
 
     try {
       const session = await createAssistSession(uiLanguage);
@@ -160,6 +341,65 @@ export const App: React.FC = () => {
       setSessionId(null);
     }
   }, [uiLanguage]);
+
+  const handleSelectCase = useCallback((caseId: string, pushRoute: boolean = true) => {
+    const targetCase = savedCases.find((c) => c.id === caseId);
+    if (!targetCase) return;
+
+    setErrorMessage(null);
+    setPendingTranscript(null);
+    setTextInput('');
+    setDockedComposerMode('voice');
+    setDockedVoiceLanguage(null);
+    setShowTypedInput(false);
+    setIsMobileSidebarOpen(false);
+
+    setSessionId(targetCase.id);
+    setMessages(targetCase.messages);
+    setCurrentFacts(targetCase.facts);
+    setSelectedService(targetCase.serviceId);
+    setSidebarNav('ask');
+
+    if (pushRoute) {
+      updateBrowserRoute('ask', caseId, false);
+    }
+  }, [savedCases]);
+
+  const handleDeleteCase = useCallback((caseId: string, e?: React.MouseEvent) => {
+    if (e) {
+      e.stopPropagation();
+    }
+    setSavedCases((prev) => {
+      const next = prev.filter((c) => c.id !== caseId);
+      persistSavedCases(next);
+      return next;
+    });
+    if (sessionId === caseId) {
+      startFreshSession(true);
+    }
+  }, [sessionId, startFreshSession]);
+
+  const handleViewChange = (view: 'ask' | 'my-cases') => {
+    setSidebarNav(view);
+    updateBrowserRoute(view, view === 'my-cases' ? null : (messages.length > 0 ? sessionId : null), false);
+  };
+
+  // Listen for browser Back / Forward buttons and preserve router & state
+  useEffect(() => {
+    const handlePopState = () => {
+      const route = parseCurrentRoute();
+      if (route.view === 'my-cases') {
+        setSidebarNav('my-cases');
+      } else if (route.caseId) {
+        handleSelectCase(route.caseId, false);
+      } else {
+        startFreshSession(false);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [handleSelectCase, startFreshSession]);
 
   const handleTranscribed = (res: TranscribeResponse) => {
     setErrorMessage(null);
@@ -171,10 +411,40 @@ export const App: React.FC = () => {
 
     setPendingTranscript({
       text: res.transcript,
-      languageName: getLanguageDisplayLabel(resolvedLang),
+      languageName: getLanguageDisplayLabel(resolvedLang, strings),
       languageCode: resolvedLang,
       probability: res.confidence,
     });
+  };
+
+  const handleDockedVoiceTranscribed = (res: TranscribeResponse) => {
+    setErrorMessage(null);
+    const resolvedLang = resolveSupportedVoiceLanguage(
+      res.language_code,
+      res.transcript,
+      uiLanguage
+    );
+    setTextInput(res.transcript);
+    setDockedVoiceLanguage(resolvedLang);
+    setDockedComposerMode('text');
+  };
+
+  const handleConvertedSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const messageToSend = textInput.trim();
+    if (!messageToSend || isSending) return;
+    const inputType = dockedVoiceLanguage ? 'voice' : 'text';
+    const lang = dockedVoiceLanguage || undefined;
+    setTextInput('');
+    setDockedVoiceLanguage(null);
+    setDockedComposerMode('voice');
+    await submitMessageToKadam(messageToSend, inputType, lang);
+  };
+
+  const handleDiscardConverted = () => {
+    setTextInput('');
+    setDockedVoiceLanguage(null);
+    setDockedComposerMode('voice');
   };
 
   const submitMessageToKadam = async (
@@ -200,6 +470,10 @@ export const App: React.FC = () => {
         : explicitLang === 'en-IN'
         ? 'en-IN'
         : uiLanguage;
+
+    if (turnLanguage !== uiLanguage) {
+      setUiLanguage(turnLanguage);
+    }
 
     const userItem: ConversationItem = {
       id: `user-${Date.now()}`,
@@ -267,7 +541,43 @@ export const App: React.FC = () => {
         sources: response.sources,
       };
 
-      setMessages((prev) => [...prev, assistantItem]);
+      const nextMessages = [...messages, userItem, assistantItem];
+      setMessages(nextMessages);
+
+      const detectedService = (response.facts?.serviceId as SupportedServiceId) || selectedService;
+      const detectedIssue = response.facts?.issueType;
+
+      setSavedCases((prev) => {
+        const existingIdx = prev.findIndex((c) => c.id === activeSessionId);
+        const existingCase = existingIdx >= 0 ? prev[existingIdx] : undefined;
+        const title = deriveCaseTitle(
+          existingCase?.title,
+          nextMessages[0]?.text,
+          detectedService,
+          detectedIssue,
+          strings
+        );
+
+        const updatedCase: SavedCase = {
+          id: activeSessionId!,
+          title,
+          serviceId: detectedService || null,
+          issueType: detectedIssue || null,
+          messages: nextMessages,
+          facts: response.facts || null,
+          language: turnLanguage,
+          createdAt: existingCase ? existingCase.createdAt : Date.now(),
+          updatedAt: Date.now(),
+        };
+
+        const nextList =
+          existingIdx >= 0
+            ? [updatedCase, ...prev.filter((_, i) => i !== existingIdx)]
+            : [updatedCase, ...prev];
+        persistSavedCases(nextList);
+        updateBrowserRoute('ask', activeSessionId, true);
+        return nextList;
+      });
     } catch (err: unknown) {
       if (err instanceof ApiError && err.code === 'SESSION_TURN_LIMIT_REACHED') {
         setErrorMessage(
@@ -332,15 +642,11 @@ export const App: React.FC = () => {
     await submitMessageToKadam(messageToSend, 'text');
   };
 
-  const handleCommonProblemClick = (prompt: string) => {
-    submitMessageToKadam(prompt, 'text');
-  };
-
   const isWelcomeScreen = messages.length === 0;
 
   // Resolved context values for State B
   const activeServiceDisplay = formatServiceDisplayName(
-    currentFacts?.serviceId || selectedService,
+    currentFacts?.serviceId || (messages.length === 0 ? selectedService : null),
     strings
   );
   const activeIssueDisplay = formatIssueDisplayName(
@@ -354,318 +660,469 @@ export const App: React.FC = () => {
       : strings.languageEn;
 
   return (
-    <div className={`kadam-desk-shell ${isWelcomeScreen ? 'view-welcome' : 'view-conversation'}`}>
+    <div className="kadam-app-layout">
       {/* ─────────────────────────────────────────────────────────────
-          1. HEADER (Adapts between State A Full and State B Compact)
+          1. LEFT SIDEBAR (Desktop permanent / Mobile drawer)
          ───────────────────────────────────────────────────────────── */}
-      <header className={`desk-header ${isWelcomeScreen ? 'header-welcome' : 'header-compact'}`}>
-        <div className="desk-header-brand">
-          <div className="desk-emblem" aria-hidden="true">
-            <span>క</span>
-          </div>
-          <div className="desk-brand-copy">
-            <h1 className="desk-brand-title">Kadam</h1>
-            {isWelcomeScreen && (
-              <p className="desk-brand-descriptor">{strings.brandDescriptor}</p>
-            )}
-          </div>
-        </div>
+      <Sidebar
+        currentView={sidebarNav}
+        onSelectView={handleViewChange}
+        onNewCase={() => startFreshSession(true)}
+        cases={savedCases.map((c) => ({
+          id: c.id,
+          title: c.title,
+          serviceId: c.serviceId,
+        }))}
+        activeCaseId={messages.length > 0 ? sessionId : null}
+        onSelectCase={(id) => handleSelectCase(id, true)}
+        isOpenMobile={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        strings={strings}
+        disabled={isSending}
+      />
 
-        <div className="desk-header-controls">
-          {sarvamConfigured === false && (
-            <span className="desk-unconfigured-badge" title="Sarvam API key is not configured">
-              ⚠️ {strings.apiNoticeUnconfigured}
-            </span>
-          )}
-          <LanguageSelector
-            currentLanguage={uiLanguage}
-            onLanguageChange={setUiLanguage}
-            disabled={isSending}
-          />
-          {!isWelcomeScreen && (
+      {/* ─────────────────────────────────────────────────────────────
+          2. MAIN CONTENT STAGE
+         ───────────────────────────────────────────────────────────── */}
+      <div className={`kadam-main-stage ${isWelcomeScreen ? 'stage-welcome' : 'stage-conversation'}`}>
+        {/* Top Control Bar */}
+        <header className="stage-top-bar">
+          <div className="top-bar-left">
             <button
               type="button"
-              className="btn-new-case-action"
-              onClick={startFreshSession}
-              disabled={isSending}
-              aria-label={strings.newCase}
+              className="btn-mobile-sidebar-toggle"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              aria-label="Open navigation menu"
             >
-              <span aria-hidden="true">🔄</span>
-              <span>{strings.newCase}</span>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="3" y1="12" x2="21" y2="12"/>
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <line x1="3" y1="18" x2="21" y2="18"/>
+              </svg>
             </button>
+          </div>
+
+          {sarvamConfigured === false && (
+            <div className="top-bar-center">
+              <span className="stage-unconfigured-badge" title={strings.apiNoticeUnconfigured}>
+                <span className="unconfigured-warning-icon" aria-hidden="true">⚠️</span>
+                <span>{strings.apiNoticeUnconfigured}</span>
+              </span>
+            </div>
           )}
-        </div>
-      </header>
 
-      {/* ─────────────────────────────────────────────────────────────
-          STATE A: WELCOME SCREEN (Before first citizen message)
-         ───────────────────────────────────────────────────────────── */}
-      {isWelcomeScreen && (
-        <>
-          {/* Optional Service Selection */}
-          <ServiceSelector
-            selectedService={selectedService}
-            onSelectService={setSelectedService}
-            disabled={isSending}
-            strings={strings}
-          />
+          <div className="top-bar-right">
+            <LanguageSelector
+              currentLanguage={uiLanguage}
+              onLanguageChange={setUiLanguage}
+              disabled={isSending}
+            />
+          </div>
+        </header>
 
-          <main className="desk-main-content welcome-layout">
-            <section className="intro-hero-section">
-              <div className="intro-text-block">
-                <h2 className="intro-headline">{strings.introHeading}</h2>
-                <p className="intro-description">{strings.introSubtext}</p>
-              </div>
-
-              {/* Large Prominent Voice Action */}
-              <div className="voice-hero-wrapper">
-                <VoiceRecorder
-                  disabled={isSending}
-                  onTranscribed={handleTranscribed}
-                  onError={(msg) => setErrorMessage(msg || null)}
-                  strings={strings}
-                />
-              </div>
-
-              {/* Transcript Confirmation Card (if voice recorded) */}
-              {pendingTranscript && (
-                <TranscriptPreview
-                  transcript={pendingTranscript.text}
-                  detectedLanguage={pendingTranscript.languageName}
-                  languageCode={pendingTranscript.languageCode}
-                  languageProbability={pendingTranscript.probability}
-                  disabled={isSending}
-                  strings={strings}
-                  onChange={(updated) =>
-                    setPendingTranscript((prev) =>
-                      prev ? { ...prev, text: updated } : null
-                    )
-                  }
-                  onConfirmSend={handleConfirmTranscript}
-                  onDiscard={() => setPendingTranscript(null)}
-                />
-              )}
-
-              {/* Text Input Form Alternative */}
-              <form className="text-entry-form" onSubmit={handleTextSubmit}>
-                <div className="text-area-wrapper">
-                  <textarea
-                    className="desk-textarea"
-                    rows={3}
-                    value={textInput}
-                    onChange={(e) => setTextInput(e.target.value)}
-                    placeholder={strings.textPlaceholder}
-                    disabled={isSending}
-                    maxLength={2000}
-                  />
+        {/* ─────────────────────────────────────────────────────────────
+            VIEW: MY CASES
+           ───────────────────────────────────────────────────────────── */}
+        {sidebarNav === 'my-cases' && (
+          <main className="my-cases-view-container">
+            <div className="my-cases-card">
+              <div className="my-cases-header">
+                <div>
+                  <h2>{strings.navMyCases}</h2>
+                  <p className="my-cases-subtitle">
+                    {savedCases.length > 0
+                      ? `${savedCases.length} ${savedCases.length === 1 ? 'case' : 'cases'}`
+                      : strings.noRecentConversations}
+                  </p>
                 </div>
-
-                <div className="text-entry-footer">
-                  <span className="privacy-badge-note">
-                    🔒 {strings.privacyWarning}
+                <button
+                  type="button"
+                  className="btn-top-new-case"
+                  onClick={() => startFreshSession(true)}
+                  disabled={isSending}
+                  aria-label={strings.newCase}
+                >
+                  <span className="btn-top-compose-icon" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                    </svg>
                   </span>
-                  <button
-                    type="submit"
-                    className="btn-desk-send"
-                    disabled={isSending || textInput.trim().length === 0}
-                  >
-                    {strings.sendAction} →
+                  <span>{strings.newCase}</span>
+                </button>
+              </div>
+
+              {savedCases.length > 0 ? (
+                <div className="my-cases-list">
+                  {savedCases.map((c) => {
+                    const isActive = c.id === sessionId && messages.length > 0;
+                    const lastMsg = c.messages[c.messages.length - 1]?.text || '';
+                    const serviceName = formatServiceDisplayName(c.serviceId, strings);
+                    return (
+                      <div
+                        key={c.id}
+                        className={`my-cases-item-box ${isActive ? 'active-case-box' : ''}`}
+                        onClick={() => handleSelectCase(c.id, true)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            handleSelectCase(c.id, true);
+                          }
+                        }}
+                      >
+                        <div className="my-cases-item-header">
+                          <div className="case-item-badges">
+                            {isActive && <span className="case-badge">{strings.activeCaseBadge}</span>}
+                            {serviceName && <span className="case-service-tag">{serviceName}</span>}
+                          </div>
+                        </div>
+                        <h3 className="case-item-title">{c.title}</h3>
+                        <p className="case-item-preview">
+                          {lastMsg.length > 130 ? `${lastMsg.slice(0, 130)}...` : lastMsg}
+                        </p>
+                        <div className="my-cases-item-footer">
+                          <button
+                            type="button"
+                            className="btn-resume-case"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectCase(c.id, true);
+                            }}
+                          >
+                            {strings.navAskKadam} →
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-delete-case"
+                            onClick={(e) => handleDeleteCase(c.id, e)}
+                            title={strings.discard}
+                            aria-label={`Delete ${c.title}`}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="3 6 5 6 21 6" />
+                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="my-cases-empty">
+                  <p>{strings.noRecentConversations}</p>
+                  <button type="button" className="btn-start-case-prompt" onClick={() => handleViewChange('ask')}>
+                    {strings.welcomeHeading} →
                   </button>
                 </div>
-              </form>
+              )}
+            </div>
+          </main>
+        )}
 
-              {/* Common Problems Shortcuts */}
-              <section className="common-problems-section" aria-label={strings.commonProblemsTitle}>
-                <h3 className="common-problems-heading">{strings.commonProblemsTitle}</h3>
-                <div className="common-problems-grid">
-                  {strings.commonProblems.map((prob) => (
-                    <button
-                      key={prob.id}
-                      type="button"
-                      className="problem-shortcut-card"
-                      onClick={() => handleCommonProblemClick(prob.prompt)}
-                      disabled={isSending}
-                    >
-                      <span className="shortcut-arrow" aria-hidden="true">→</span>
-                      <span className="shortcut-text">{prob.label}</span>
-                    </button>
-                  ))}
+        {/* ─────────────────────────────────────────────────────────────
+            STATE A: WELCOME SCREEN (When sidebarNav === 'ask' && isWelcomeScreen)
+           ───────────────────────────────────────────────────────────── */}
+        {sidebarNav === 'ask' && isWelcomeScreen && (
+          <main className="welcome-screen-canvas">
+            <div className="welcome-content-wrapper">
+              {/* 1. Hero Header Block */}
+              <section className="welcome-hero-text-block">
+                <h1 className="welcome-main-title">{strings.welcomeHeading}</h1>
+                <p className="welcome-supporting-text">{strings.sloganSubtext}</p>
+              </section>
+
+              {/* 3. Primary Branded Voice Focal Console */}
+              <section className="branded-voice-console-card">
+                <div className="voice-console-body">
+                  <VoiceRecorder
+                    sttMode={uiLanguage === 'en-IN' ? 'auto' : uiLanguage}
+                    disabled={isSending}
+                    onTranscribed={handleTranscribed}
+                    onError={(msg) => setErrorMessage(msg || null)}
+                    strings={strings}
+                  />
+
+                  {/* Transcript Confirmation Preview when recording finishes */}
+                  {pendingTranscript && (
+                    <div className="welcome-transcript-overlay">
+                      <div className="docked-text-composer-card">
+                        <form
+                          className="docked-converted-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleConfirmTranscript();
+                          }}
+                        >
+                          <div className="docked-converted-input-row">
+                            <textarea
+                              className="docked-converted-textarea"
+                              rows={1}
+                              value={pendingTranscript.text}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPendingTranscript((prev) =>
+                                  prev ? { ...prev, text: val } : null
+                                );
+                              }}
+                              placeholder={strings.textPlaceholder}
+                              disabled={isSending}
+                              maxLength={2000}
+                              autoFocus
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                  e.preventDefault();
+                                  handleConfirmTranscript();
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn-docked-discard"
+                              onClick={() => setPendingTranscript(null)}
+                              disabled={isSending}
+                              aria-label={strings.discard}
+                              title={strings.discard}
+                            >
+                              ✕
+                            </button>
+                            <button
+                              type="submit"
+                              className="btn-docked-send-active"
+                              disabled={isSending || pendingTranscript.text.trim().length === 0}
+                              aria-label={strings.sendAction}
+                            >
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <line x1="12" y1="19" x2="12" y2="5" />
+                                <polyline points="5 12 12 5 19 12" />
+                              </svg>
+                            </button>
+                          </div>
+                        </form>
+                      </div>
+                    </div>
+                  )}
+
+
+
+                  {/* Accessible Typed Inquiry Input */}
+                  <div className="accessible-typing-container">
+                    {!showTypedInput ? (
+                      <button
+                        type="button"
+                        className="btn-toggle-type-input"
+                        onClick={() => setShowTypedInput(true)}
+                        aria-label={strings.typeQuestionPrompt}
+                      >
+                        <span>{strings.typeQuestionPrompt}</span>
+                      </button>
+                    ) : (
+                      <form className="accessible-text-input-form" onSubmit={handleTextSubmit}>
+                        <div className="text-input-box-wrapper">
+                          <textarea
+                            className="accessible-desk-textarea"
+                            rows={2}
+                            value={textInput}
+                            onChange={(e) => setTextInput(e.target.value)}
+                            placeholder={strings.textPlaceholder}
+                            disabled={isSending}
+                            maxLength={2000}
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                handleTextSubmit(e);
+                              }
+                            }}
+                          />
+                        </div>
+                        <div className="accessible-form-footer">
+                          <div className="accessible-form-btn-group">
+                            <button
+                              type="button"
+                              className="btn-close-typing"
+                              onClick={() => setShowTypedInput(false)}
+                            >
+                              {strings.hideTypeQuestion}
+                            </button>
+                            <button
+                              type="submit"
+                              className="btn-send-typed"
+                              disabled={isSending || textInput.trim().length === 0}
+                              aria-label={strings.sendAction}
+                            >
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <line x1="12" y1="19" x2="12" y2="5" />
+                                <polyline points="5 12 12 5 19 12" />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
+                  {/* Error Alert */}
+                  {errorMessage && (
+                    <div className="desk-error-alert" role="alert">
+                      <span className="error-icon" aria-hidden="true">⚠️</span>
+                      <span className="error-message-text">{errorMessage}</span>
+                    </div>
+                  )}
                 </div>
               </section>
 
-              {/* Trust Disclaimer */}
-              <div className="desk-disclaimer-box">
-                <p>{strings.independentToolDisclaimer}</p>
-              </div>
-            </section>
+            </div>
 
-            {/* Error Alert */}
+            {/* Subtle decorative organic green curves at bottom */}
+            <div className="welcome-bottom-curves" aria-hidden="true">
+              <svg viewBox="0 0 1200 120" preserveAspectRatio="none">
+                <path d="M0,0 C300,90 800,20 1200,80 L1200,120 L0,120 Z" fill="#f0fdf4" opacity="0.6"/>
+                <path d="M0,30 C400,110 900,40 1200,100 L1200,120 L0,120 Z" fill="#ecfdf5" opacity="0.4"/>
+              </svg>
+            </div>
+          </main>
+        )}
+
+        {/* ─────────────────────────────────────────────────────────────
+            STATE B: DEDICATED CONVERSATIONAL INTERFACE (After 1st message)
+           ───────────────────────────────────────────────────────────── */}
+        {sidebarNav === 'ask' && !isWelcomeScreen && (
+          <div className="conversation-screen-layout">
+            {/* Compact Case Context Bar (Service, Issue, Language) */}
+            {(activeServiceDisplay || activeIssueDisplay) && (
+              <div className="compact-context-indicator" aria-label="Current case details">
+                <div className="context-indicator-chips">
+                  {activeServiceDisplay && (
+                    <span className="context-pill service-pill">
+                      <span className="pill-prefix">{strings.contextService}:</span>
+                      <strong>{activeServiceDisplay}</strong>
+                    </span>
+                  )}
+                  {activeIssueDisplay && (
+                    <span className="context-pill issue-pill">
+                      <span className="pill-prefix">{strings.contextIssue}:</span>
+                      <strong>{activeIssueDisplay}</strong>
+                    </span>
+                  )}
+                  <span className="context-pill lang-pill">
+                    <span className="pill-prefix">{strings.contextLanguage}:</span>
+                    <strong>{activeLangDisplay}</strong>
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Primary Conversation History Area */}
+            <main className="conversation-messages-area" aria-live="polite">
+              <div className="conversation-thread-container">
+                {messages.map((item) => (
+                  <ChatMessage key={item.id} item={item} strings={strings} />
+                ))}
+
+                {/* Inline Assistant Loading Indicator */}
+                {isSending && (
+                  <div className="desk-loading-row" role="status">
+                    <span className="civic-spinner-sm" aria-hidden="true"></span>
+                    <span className="loading-copy">{strings.analyzingResponse}</span>
+                  </div>
+                )}
+
+                {/* Scroll anchor */}
+                <div ref={messagesEndRef} />
+              </div>
+            </main>
+
+            {/* Global Error Banner (non-destructive) */}
             {errorMessage && (
-              <div className="desk-error-alert" role="alert">
+              <div className="desk-error-alert conversation-error-alert" role="alert">
                 <span className="error-icon" aria-hidden="true">⚠️</span>
                 <span className="error-message-text">{errorMessage}</span>
+                {errorMessage.toLowerCase().includes('case') ||
+                errorMessage.toLowerCase().includes('मामला') ||
+                errorMessage.toLowerCase().includes('సమస్య') ? (
+                  <button
+                    type="button"
+                    className="btn-error-reset"
+                    onClick={() => startFreshSession(true)}
+                  >
+                    {strings.newCase}
+                  </button>
+                ) : null}
               </div>
             )}
-          </main>
 
-          <footer className="desk-footer">
-            <p className="footer-line-primary">
-              Kadam · Government services, made understandable.
-            </p>
-            <p className="footer-line-secondary">
-              Grounded in verified official guidelines · English, తెలుగు &amp; हिन्दी
-            </p>
-          </footer>
-        </>
-      )}
-
-      {/* ─────────────────────────────────────────────────────────────
-          STATE B: DEDICATED CONVERSATIONAL INTERFACE (After 1st message)
-         ───────────────────────────────────────────────────────────── */}
-      {!isWelcomeScreen && (
-        <div className="conversation-screen-layout">
-          {/* Compact Case Context Bar (Service, Issue, Language) */}
-          {(activeServiceDisplay || activeIssueDisplay) && (
-            <div className="compact-context-indicator" aria-label="Current case details">
-              <div className="context-indicator-chips">
-                {activeServiceDisplay && (
-                  <span className="context-pill service-pill">
-                    <span className="pill-prefix">{strings.contextService}:</span>
-                    <strong>{activeServiceDisplay}</strong>
-                  </span>
-                )}
-                {activeIssueDisplay && (
-                  <span className="context-pill issue-pill">
-                    <span className="pill-prefix">{strings.contextIssue}:</span>
-                    <strong>{activeIssueDisplay}</strong>
-                  </span>
-                )}
-                <span className="context-pill lang-pill">
-                  <span className="pill-prefix">{strings.contextLanguage}:</span>
-                  <strong>{activeLangDisplay}</strong>
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Primary Conversation History Area */}
-          <main className="conversation-messages-area" aria-live="polite">
-            <div className="conversation-thread-container">
-              {messages.map((item) => (
-                <ChatMessage key={item.id} item={item} strings={strings} />
-              ))}
-
-              {/* Inline Assistant Loading Indicator */}
-              {isSending && (
-                <div className="desk-loading-row" role="status">
-                  <span className="civic-spinner-sm" aria-hidden="true"></span>
-                  <span className="loading-copy">{strings.analyzingResponse}</span>
+            {/* Persistent Docked Composer Area at Bottom */}
+            <footer className="docked-composer-area">
+              {dockedComposerMode === 'voice' ? (
+                <div className="docked-voice-centered-wrap">
+                  <VoiceRecorder
+                    variant="docked-center"
+                    sttMode={uiLanguage === 'en-IN' ? 'auto' : uiLanguage}
+                    disabled={isSending}
+                    onTranscribed={handleDockedVoiceTranscribed}
+                    onError={(msg) => setErrorMessage(msg || null)}
+                    strings={strings}
+                  />
+                  <button
+                    type="button"
+                    className="btn-switch-to-type"
+                    onClick={() => setDockedComposerMode('text')}
+                    aria-label={strings.typeQuestionPrompt}
+                  >
+                    <span className="type-icon-sm" aria-hidden="true">⌨️</span>
+                    <span>{strings.typeQuestionPrompt}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="docked-text-composer-card">
+                  <form className="docked-converted-form" onSubmit={handleConvertedSubmit}>
+                    <div className="docked-converted-input-row">
+                      <textarea
+                        className="docked-converted-textarea"
+                        rows={1}
+                        value={textInput}
+                        onChange={(e) => setTextInput(e.target.value)}
+                        placeholder={strings.followUpPlaceholder}
+                        disabled={isSending}
+                        maxLength={2000}
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleConvertedSubmit(e);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-docked-discard"
+                        onClick={handleDiscardConverted}
+                        title={strings.discard}
+                        aria-label={strings.discard}
+                      >
+                        ✕
+                      </button>
+                      <button
+                        type="submit"
+                        className="btn-docked-send-active"
+                        disabled={isSending || textInput.trim().length === 0}
+                        aria-label={strings.sendAction}
+                      >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <line x1="12" y1="19" x2="12" y2="5" />
+                          <polyline points="5 12 12 5 19 12" />
+                        </svg>
+                      </button>
+                    </div>
+                  </form>
                 </div>
               )}
-
-              {/* Scroll anchor */}
-              <div ref={messagesEndRef} />
-            </div>
-          </main>
-
-          {/* Global Error Banner (non-destructive) */}
-          {errorMessage && (
-            <div className="desk-error-alert conversation-error-alert" role="alert">
-              <span className="error-icon" aria-hidden="true">⚠️</span>
-              <span className="error-message-text">{errorMessage}</span>
-              {errorMessage.toLowerCase().includes('case') ||
-              errorMessage.toLowerCase().includes('मामला') ||
-              errorMessage.toLowerCase().includes('సమస్య') ? (
-                <button
-                  type="button"
-                  className="btn-error-reset"
-                  onClick={startFreshSession}
-                >
-                  {strings.newCase}
-                </button>
-              ) : null}
-            </div>
-          )}
-
-          {/* Persistent Docked Composer Area at Bottom */}
-          <footer className="docked-composer-area">
-            {/* Transcript Preview Modal/Card when voice recording completes */}
-            {pendingTranscript && (
-              <div className="docked-transcript-overlay">
-                <TranscriptPreview
-                  transcript={pendingTranscript.text}
-                  detectedLanguage={pendingTranscript.languageName}
-                  languageCode={pendingTranscript.languageCode}
-                  languageProbability={pendingTranscript.probability}
-                  disabled={isSending}
-                  strings={strings}
-                  onChange={(updated) =>
-                    setPendingTranscript((prev) =>
-                      prev ? { ...prev, text: updated } : null
-                    )
-                  }
-                  onConfirmSend={handleConfirmTranscript}
-                  onDiscard={() => setPendingTranscript(null)}
-                />
-              </div>
-            )}
-
-            <div className="docked-composer-card">
-              <form className="docked-input-form" onSubmit={handleTextSubmit}>
-                <div className="docked-controls-row">
-                  {/* Primary Voice Action (Compact) */}
-                  <div className="composer-voice-cell">
-                    <VoiceRecorder
-                      disabled={isSending}
-                      onTranscribed={handleTranscribed}
-                      onError={(msg) => setErrorMessage(msg || null)}
-                      strings={strings}
-                      compact={true}
-                    />
-                  </div>
-
-                  {/* Text Input */}
-                  <div className="composer-text-cell">
-                    <textarea
-                      className="docked-textarea"
-                      rows={1}
-                      value={textInput}
-                      onChange={(e) => setTextInput(e.target.value)}
-                      placeholder={strings.followUpPlaceholder}
-                      disabled={isSending}
-                      maxLength={2000}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          handleTextSubmit(e);
-                        }
-                      }}
-                    />
-                  </div>
-
-                  {/* Send Action */}
-                  <div className="composer-send-cell">
-                    <button
-                      type="submit"
-                      className="btn-docked-send"
-                      disabled={isSending || textInput.trim().length === 0}
-                      aria-label={strings.sendAction}
-                    >
-                      <span className="send-arrow" aria-hidden="true">→</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="composer-sub-row">
-                  <span className="privacy-badge-note">
-                    🔒 {strings.privacyWarning}
-                  </span>
-                </div>
-              </form>
-            </div>
-          </footer>
-        </div>
-      )}
+            </footer>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

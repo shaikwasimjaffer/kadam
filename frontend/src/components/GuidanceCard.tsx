@@ -2,32 +2,19 @@ import React from 'react';
 import type { GuidancePayload, SourceCitation, SupportedLanguage } from '../services/api';
 import type { UIStrings } from '../i18n';
 import { SourceCard } from './SourceCard';
-import { AudioPlayer } from './AudioPlayer';
 
 interface GuidanceCardProps {
   guidance: GuidancePayload;
   sources: SourceCitation[];
-  language: SupportedLanguage;
+  language?: SupportedLanguage;
   strings: UIStrings;
 }
 
 export const GuidanceCard: React.FC<GuidanceCardProps> = ({
   guidance,
   sources,
-  language,
   strings,
 }) => {
-  // Construct spoken text for audio playback
-  const spokenText = [
-    guidance.answer,
-    ...(guidance.officialFacts || []),
-    ...guidance.steps.map((step, idx) => `${idx + 1}. ${step}`),
-    ...(guidance.cautions || []),
-    guidance.followUpQuestion || '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-
   // Organize checks: combine officialFacts and cautions if present
   const checkItems = [
     ...(guidance.officialFacts || []),
@@ -36,16 +23,15 @@ export const GuidanceCard: React.FC<GuidanceCardProps> = ({
 
   return (
     <article className="guidance-document" aria-label="Official guidance">
-      {/* Top Header with Listen Action */}
+      {/* Top Header */}
       <div className="guidance-top-row">
         <span className="desk-guidance-badge">
           {guidance.status === 'unsupported'
-            ? 'Note / Scope Notice'
+            ? strings.badgeScopeNotice
             : guidance.status === 'needs_clarification'
-            ? 'Information Needed'
-            : 'Verified Guidance'}
+            ? strings.badgeInformationNeeded
+            : strings.badgeVerifiedGuidance}
         </span>
-        <AudioPlayer text={spokenText} language={language} strings={strings} />
       </div>
 
       {/* Section 1: What this means */}
@@ -87,7 +73,7 @@ export const GuidanceCard: React.FC<GuidanceCardProps> = ({
           )}
           {guidance.followUpQuestion && (
             <div className="guidance-followup-box">
-              <strong className="followup-label">Follow-up clarification:</strong>{' '}
+              <strong className="followup-label">{strings.followUpClarificationLabel}</strong>{' '}
               <span>{guidance.followUpQuestion}</span>
             </div>
           )}

@@ -330,6 +330,32 @@ export function validateModelOutput(
     limitations.push(defaultCaution);
   }
 
+  // Prevent untranslated English facts or steps from leaking into Indic turns
+  const isHindiTurn = language === "hi-IN" || raw?.language === "hi";
+  const isTeluguTurn = language === "te-IN" || raw?.language === "te";
+
+  const sanitizedFacts = officialFacts.filter((fact) => {
+    if (typeof fact !== "string" || !fact.trim()) return false;
+    if (isHindiTurn && !/[\u0900-\u097F]/.test(fact)) {
+      return false;
+    }
+    if (isTeluguTurn && !/[\u0C00-\u0C7F]/.test(fact)) {
+      return false;
+    }
+    return true;
+  });
+
+  const sanitizedSteps = steps.filter((step) => {
+    if (typeof step !== "string" || !step.trim()) return false;
+    if (isHindiTurn && !/[\u0900-\u097F]/.test(step)) {
+      return false;
+    }
+    if (isTeluguTurn && !/[\u0C00-\u0C7F]/.test(step)) {
+      return false;
+    }
+    return true;
+  });
+
   return {
     valid: errors.length === 0,
     errors,
@@ -344,9 +370,9 @@ export function validateModelOutput(
           ? "te"
           : "en",
       contextUpdates: raw?.contextUpdates || {},
-      officialFacts,
+      officialFacts: sanitizedFacts,
       response: responseText,
-      steps,
+      steps: sanitizedSteps,
       follow_up_question: followUpQuestion,
       sources: verifiedSourceIds,
       limitations,
