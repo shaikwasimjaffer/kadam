@@ -58,27 +58,6 @@ app.use((err, req, res, next) => {
   return res.status(500).json({ error: "Internal server error." });
 });
 
-const keepAlive = () => {
-  const baseUrl = (
-    process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`
-  ).replace(/\/+$/, "");
-
-  if (baseUrl.includes("render.com") || baseUrl.includes("localhost")) {
-    const pingUrl = `${baseUrl}/api/health`;
-    setInterval(async () => {
-      try {
-        const res = await fetch(pingUrl);
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        console.log("Keep-Alive: Ping successful");
-      } catch (err) {
-        console.log("Keep-Alive: Ping failed", err.message);
-      }
-    }, 14 * 60 * 1000); // 14 minutes
-  }
-};
-
 app.listen(PORT, "0.0.0.0", () => {
   console.log("===========================================");
   console.log("🚀 Kadam Backend Server is running!");
@@ -88,6 +67,4 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`🔊 Speak API: http://localhost:${PORT}/api/voice/speak`);
   console.log(`💬 Assist API: http://localhost:${PORT}/api/assist/sessions`);
   console.log("===========================================");
-
-  keepAlive();
 });
