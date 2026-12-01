@@ -130,7 +130,6 @@ kadam/
 |   |-- Dockerfile
 |   |-- .dockerignore
 |   |-- package.json
-|   |-- .env.example
 |
 |-- .env.example
 |-- .gitignore
@@ -159,23 +158,7 @@ git clone https://github.com/shaikwasimjaffer/kadam.git
 cd kadam
 ```
 
-### 2. Environment configuration
-Create a root `.env` file from the example template:
-```powershell
-Copy-Item .env.example .env
-```
-*(On Linux or macOS, use `cp .env.example .env`)*
-
-Configure your Sarvam API credentials in `.env`:
-```env
-SARVAM_API_KEY=your_sarvam_api_key_here
-SARVAM_SPEAKER_EN=simran_en_customer
-SARVAM_SPEAKER_TE=kavitha_te_conversation
-SARVAM_SPEAKER_HI=simran_hi_assistant
-MAX_SESSION_TURNS=50
-```
-
-### 3. Start with Docker Compose
+### 2. Start with Docker Compose
 Build and start the application containers:
 ```powershell
 docker compose up --build
@@ -185,17 +168,17 @@ To run in the background (detached mode):
 docker compose up --build -d
 ```
 
-### 4. Open the application
+### 3. Open the application
 Once the containers are running and healthy, open your browser and navigate to:
 **[http://localhost:8080](http://localhost:8080)**
 
-### 5. Viewing logs
+### 4. Viewing logs
 To view real-time container output and API logs:
 ```powershell
 docker compose logs -f
 ```
 
-### 6. Stopping containers
+### 5. Stopping containers
 To stop and remove Kadam containers:
 ```powershell
 docker compose down
