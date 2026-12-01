@@ -148,9 +148,6 @@ kadam/
 
 Docker Compose is the primary and recommended method to run Kadam. Both the frontend and backend are containerized, with Nginx reverse-proxying API traffic to the Express backend.
 
-### Prerequisites
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows / macOS) or Docker Engine with Docker Compose (Linux).
-- A **Sarvam AI API key** for voice transcription, conversational AI guidance, and voice playback. (Startup without an API key is supported for health checking; voice/AI endpoints gracefully return HTTP `503`).
 
 ### 1. Clone the repository
 ```powershell
